@@ -1,6 +1,6 @@
 :root {font:13px/1.4 "Segoe UI",system-ui,sans-serif; color:#162331; background:#f4f5f6;}
 body {margin:0} main {padding:8px;display:grid;gap:6px;} nav,footer,#options {display:flex;gap:5px;flex-wrap:wrap} footer {justify-content:flex-end}
-#options{align-items:center;justify-content:space-between} nav button{flex:auto} #highlight{font-size:12px}
+#options{align-items:center;justify-content:space-between} nav button{flex:auto} #options button{font-size:12px;padding-inline:5px}
 #tint{margin-right:auto;align-self:center;font-size:11px;color:#405366}
 #tint[data-mode=colored]::before{content:"";display:inline-block;margin-right:4px;width:8px;height:8px;background:#ffda48;border:1px solid #bf7410;border-radius:2px}
 button,summary {font:inherit;cursor:pointer} button {padding:3px 9px;border:1px solid #a7b1bd;border-radius:3px;background:#fff;color:inherit}
@@ -8,7 +8,7 @@ button[aria-pressed=true]{background:#d6e7fb;border-color:#638ac0} button:focus-
 #scroll{height:clamp(100px,42vh,540px);overflow:auto;background:white;border:1px solid #a2adba}
 table{border-collapse:separate;border-spacing:0;width:100%;font-size:12px;white-space:nowrap} th,td{text-align:left;padding:3px 5px}
 th{position:sticky;top:0;background:#edf0f4;border-right:1px solid #c9d0d8;font-weight:600;z-index:1} th:nth-child(3),td:nth-child(3){text-align:right}
-tbody tr{cursor:default;} tr.source{background:#e6edf6;font-weight:600} tr.highlighted{background:#fff2ac;color:#142432}
+tbody tr{cursor:default;} tr.source{background:#e6edf6;font-weight:600} tr.group{font-weight:600;background:#f1f5f9} tr.highlighted{background:#fff2ac;color:#142432}
 tbody tr[aria-current=true]{background:#1063ae;color:white} tbody tr:focus{outline:2px solid #173954;outline-offset:-2px}
 #scroll[data-tree=false] :is(th,td):nth-child(2){display:none}
 .twisty{display:inline-block;width:16px;text-align:center}
@@ -28,6 +28,7 @@ main{grid-template-columns:minmax(0,1fr)} #bindings label{display:flex;justify-c
   nav{padding-inline-end:24px}
 }
 @media (max-width:320px) {
+  #options{gap:2px} #options button{padding-inline:3px}
   nav button{padding-inline:4px;font-size:12px} #tree-option{font-size:12px}
   th,td{padding-inline:3px}
 }

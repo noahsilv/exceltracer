@@ -138,13 +138,13 @@ export async function loadReferenceValues(rows) {
         // Selection still retries the value and reports any per-cell access error.
     }
 }
-export async function selectReference(ref) {
+export async function selectReference(ref, firstOnly = false) {
     return Excel.run(async (ctx) => {
         const sheet = ctx.workbook.worksheets.getItem(ref.sheetId);
         const [leading, second] = ref.address.split(',', 2);
         const leadingRange = sheet.getRange(leading);
-        const range = second && canSelectAreas() ? sheet.getRanges(ref.address) : leadingRange;
         const first = leadingRange.getCell(0, 0);
+        const range = firstOnly ? first : second && canSelectAreas() ? sheet.getRanges(ref.address) : leadingRange;
         const canScroll = Office.context.requirements.isSetSupported('ExcelApiDesktop', '1.1');
         first.load(canScroll ? 'text,formulas,left,top,width,height' : 'text,formulas');
         sheet.activate();

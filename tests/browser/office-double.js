@@ -2,6 +2,7 @@
 window.commands = {};
 window.active = 'Summary!B2';
 window.activeSheet = 'Summary';
+window.lastSelection = {};
 window.visible = true;
 window.formatAccesses = 0;
 let onVisibility, onSelection;
@@ -30,6 +31,17 @@ const sample = {
 };
 sample['Many links!A1']=[10,'10',[]];
 for(let i=1;i<=103;i++)sample['Many links!B'+i]=['=$A$1','10',['Many links!A1']];
+const sparse=[];
+for (const name of ['North Team','South']) {
+  for (let i=2;i<=12;i+=2) {
+    const key=name+'!A'+i;
+    sparse.push(key);
+    sample[key]=[i,String(i),[]];
+  }
+}
+sample['Group demo!A1']=['=SUM('+sparse.map(k=>k.replace('North Team',"'North Team'")).join(',')+')','84',sparse];
+sample['Group demo!A2']=["=SUM('North Team'!D1:D103)",'5356',['North Team!D1:D103']];
+for (let i=1;i<=103;i++) sample['North Team!D'+i]=[i,String(i),[]];
 let empty = false;
 
 function sheet(id) {
@@ -59,17 +71,19 @@ function related(keys) {
 
 function range(key) {
   const [name, address] = key.split('!');
-  const adjacent=key==='Cash Flow!B2:B3';
-  const [formula, value, precedents] = sample[adjacent?'Cash Flow!B2':key];
+  const firstKey=key.split(':')[0];
+  const [formula, value, precedents] = sample[firstKey];
+  const rows=address.split(':').map(cell=>Number(cell.match(/\d+$/)[0]));
   return {
     worksheet: sheet(name), address: "'" + name + "'!" + address,
     get format() { window.formatAccesses++; throw Error('Trace touched formatting'); },
     get conditionalFormats() { window.formatAccesses++; throw Error('Trace touched rules'); },
-    text: [[value]], formulas: [[formula]], rowCount: adjacent?2:1, columnCount: 1,
-    left: 50, top: 35, width: 45, height: 18, load() {}, getCell: () => range(adjacent?'Cash Flow!B2':key),
+    text: [[value]], formulas: [[formula]], rowCount: rows.at(-1)-rows[0]+1, columnCount: 1,
+    left: 50, top: 35, width: 45, height: 18, load() {}, getCell: () => range(firstKey),
     select() {
       if (window.activeSheet !== name) throw Error('Wrong sheet active');
       window.active = key;
+      window.lastSelection[name]=address;
       document.activeElement?.blur();
       onSelection?.();
     },

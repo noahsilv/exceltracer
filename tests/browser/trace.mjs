@@ -59,6 +59,12 @@ try {
   assert.equal(await page.locator('#rows .highlighted').count(),0);
   await step('ArrowUp','Cash Flow!B4');
   await step('ArrowUp','Summary!B2');
+  await page.keyboard.press('h');
+  await page.waitForFunction(()=>document.querySelector('#step').textContent==='Cash Flow!B4 highlighted');
+  assert.deepEqual(await page.locator('#rows tr.highlighted td:last-child').allTextContents(),['Cash Flow!B4'],
+    'An open branch stays highlighted as a direct link without also tinting its children');
+  await page.keyboard.press('h');
+  await page.waitForFunction(()=>window.active==='Summary!B2' && !document.querySelector('#rows .highlighted'));
   await step('ArrowDown','Cash Flow!B4');
   await step('ArrowRight','Cash Flow!B2');
   await step('ArrowLeft','Cash Flow!B4');
@@ -216,20 +222,158 @@ try {
   await page.keyboard.press('Enter');
   await closedAt('Map example!E4');
 
+  async function rowCount(n) {
+    await page.waitForFunction(count=>document.querySelectorAll('#rows tr').length===count &&
+      document.activeElement?.matches('#rows tr[aria-current=true]'),n);
+  }
+  async function groupStep(key,first) {
+    await page.keyboard.press(key);
+    await page.waitForFunction(address=>window.active===address &&
+      document.activeElement?.matches('#rows tr.group[aria-current=true]'),first);
+  }
+  // A Mac keypress can also arrive through *both* handlers in either order.
+  async function pairedCommand(dependents,officeFirst) {
+    await page.evaluate(async ({dependents,officeFirst})=>{
+      const emit=()=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{
+        key:dependents?'Q':'q',ctrlKey:true,shiftKey:dependents,bubbles:true,cancelable:true
+      }));
+      const command=dependents ? commands.TraceUsers : commands.TraceInputs;
+      if (!officeFirst) emit();
+      const handled=command();
+      if (officeFirst) emit();
+      await handled;
+    },{dependents,officeFirst});
+  }
+  // Both input groups are sparse. Never label or select the intervening cells.
+  await page.evaluate(()=>{manualSelection('Group demo!A1');return commands.TraceInputs();});
+  assert.deepEqual(await locations(),['Group demo!A1','North Team','South']);
+  assert.deepEqual(await page.locator('#rows .group td:first-child').allTextContents(),['▸Links','▸Links']);
+  assert.deepEqual(await page.locator('#rows .group td:nth-child(3)').allTextContents(),['6 refs','6 refs']);
+  assert.equal(await page.locator('#list').textContent(),'Expand all');
+  // Excel for Mac may intercept Ctrl+Q and issue its Office command instead
+  // of dispatching keydown to the focused row. Both must toggle the same list.
+  await page.evaluate(()=>commands.TraceInputs());
+  await rowCount(15);
+  await page.evaluate(()=>commands.TraceInputs());
+  await rowCount(3);
+  await pairedCommand(false,true);
+  await rowCount(15);
+  await pairedCommand(false,false);
+  await rowCount(3);
+  await groupStep('ArrowDown','North Team!A2');
+  await groupStep('ArrowDown','South!A2');
+  await page.keyboard.press('h');
+  await page.waitForFunction(()=>window.active==='South!A2,A4,A6,A8,A10,A12' &&
+    document.querySelector('#step').textContent==='6 areas on South highlighted');
+  assert.equal(await page.locator('#rows tr.highlighted').count(),1);
+  assert.deepEqual(await page.locator('#formula mark').allTextContents(),['South!A2','South!A4','South!A6','South!A8','South!A10','South!A12']);
+  await groupStep('ArrowUp','North Team!A2');
+  await page.keyboard.press('ArrowRight');
+  await rowCount(9);
+  assert.equal(await page.locator('#highlight').getAttribute('aria-pressed'),'false');
+  await step('ArrowRight','North Team!A2');
+  await step('ArrowDown','North Team!A4');
+  await step('ArrowUp','North Team!A2');
+  await groupStep('ArrowUp','North Team!A2');
+  await page.keyboard.press('ArrowLeft');
+  await rowCount(3);
+  await step('ArrowLeft','Group demo!A1');
+  await page.keyboard.press('Control+q');
+  await rowCount(15);
+  assert.equal(await page.locator('#list').textContent(),'Collapse all');
+  await page.locator('#list').click();
+  await rowCount(3);
+  await page.locator('#rows tr.source').dblclick();
+  await rowCount(15);
+  // Selection can blur the Mac pane after the first click. WebKit still
+  // delivers the second pointer release but can omit the dblclick event.
+  await page.locator('#rows tr.source').dispatchEvent('pointerup',{button:0,detail:2});
+  await rowCount(3);
+  await page.locator('#rows tr.group').first().dblclick();
+  await rowCount(9);
+  await step('Home','Group demo!A1');
+  await page.keyboard.press('Control+q');
+  await rowCount(15);
+  await page.keyboard.press('Control+q');
+  await rowCount(3);
+  await groupStep('ArrowDown','North Team!A2');
+  await page.evaluate(()=>commands.TraceUsers());
+  assert.equal(await page.locator('#dependents').getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('#step').textContent(),'Exploring North Team!A2');
+  await page.keyboard.press('ArrowUp');
+  await rowCount(3);
+  assert.equal(await page.locator('#step').textContent(),'6 refs · North Team · First A2');
+  await page.keyboard.press('Escape');
+  await closedAt('Group demo!A1');
+
+  // An Excel area can be explored a cell at a time. Values for individual
+  // cells on later pages should appear without first visiting every row.
+  await page.evaluate(()=>{manualSelection('Group demo!A2');return commands.TraceInputs();});
+  assert.deepEqual(await locations(),['Group demo!A2','North Team!D1:D103']);
+  await step('ArrowDown','North Team!D1:D103');
+  assert.equal(await page.locator('#rows tr.group td:nth-child(3)').textContent(),'103 cells');
+  await page.keyboard.press('ArrowRight');
+  await rowCount(100);
+  await step('ArrowRight','North Team!D1');
+  assert.equal(await page.locator('#step').textContent(),'Cell 1 of 103 · North Team!D1');
+  await page.locator('#next-page').click();
+  await rowCount(5);
+  assert.deepEqual(await page.locator('#rows tr td:nth-child(3)').allTextContents(),['99','100','101','102','103']);
+  await step('ArrowUp','North Team!D98');
+  await step('ArrowLeft','North Team!D1:D103');
+  await page.keyboard.press('ArrowLeft');
+  await rowCount(2);
+  await page.keyboard.press('Escape');
+  await closedAt('Group demo!A2');
+  assert.equal(await page.evaluate(()=>window.lastSelection['North Team']),'D1',
+    'Leaving a range preview should not leave a large block selected on the other sheet');
+
   // A large set of direct uses spans multiple pages. Up must page back
   // to the preceding visible row and leave keyboard focus on that row.
   await page.evaluate(()=>{manualSelection('Many links!A1');return commands.TraceUsers();});
+  assert.deepEqual(await locations(),['Many links!A1','Many links']);
+  assert.equal(await page.locator('#rows .group td:first-child').textContent(),'▸B1:B103');
+  assert.equal(await page.locator('#rows .group td:nth-child(3)').textContent(),'103 cells');
+  await page.evaluate(()=>commands.TraceUsers());
+  await rowCount(100);
+  await page.evaluate(()=>commands.TraceUsers());
+  await rowCount(2);
+  await pairedCommand(true,true);
+  await rowCount(100);
+  await pairedCommand(true,false);
+  await rowCount(2);
+  await groupStep('ArrowDown','Many links!B1');
+  await page.keyboard.press('ArrowRight');
+  await rowCount(100);
+  await step('ArrowRight','Many links!B1');
+  await groupStep('ArrowUp','Many links!B1');
+  await page.keyboard.press('ArrowLeft');
+  await rowCount(2);
+  await step('Home','Many links!A1');
+  await page.keyboard.press('Control+Shift+q');
+  await rowCount(100);
   await page.locator('#next-page').click();
-  await page.waitForFunction(()=>window.active==='Many links!B100' && document.activeElement?.matches('#rows tr'));
-  await step('ArrowUp','Many links!B99');
+  await page.waitForFunction(()=>window.active==='Many links!B99' && document.activeElement?.matches('#rows tr'));
+  await step('ArrowUp','Many links!B98');
   assert.equal(await page.locator('#rows tr').count(),100);
-  assert.ok((await visibleRows()).includes('Many links!B99'));
+  assert.ok((await visibleRows()).includes('Many links!B98'));
+  await step('ArrowDown','Many links!B99');
   await step('ArrowDown','Many links!B100');
   await step('ArrowDown','Many links!B101');
   await step('ArrowUp','Many links!B100');
   await step('Home','Many links!A1');
+  await page.keyboard.press('Control+Shift+q');
+  await rowCount(2);
+  assert.equal(await page.locator('#pages').isVisible(),false);
   await page.keyboard.press('Escape');
   await closedAt('Many links!A1');
+
+  // A real grid move takes priority over the previous list, even in the same direction.
+  await page.evaluate(()=>{manualSelection('Group demo!A1');return commands.TraceInputs();});
+  await page.evaluate(()=>{manualSelection('Group demo!A2');return commands.TraceInputs();});
+  assert.deepEqual(await locations(),['Group demo!A2','North Team!D1:D103']);
+  await page.keyboard.press('Escape');
+  await closedAt('Group demo!A2');
 
   // Keep the branch open and its source formula correct while toggling
   // the optional expression view. The sibling remains keyboard accessible.

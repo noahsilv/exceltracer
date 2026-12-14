@@ -81,6 +81,144 @@ test('expression components and direct references keep their own formulas and pa
   assert.deepEqual(outline.visible(false).map(e=>e.row.title),['E1','B1','D1','C1']);
 });
 
+function traceOf(sheet,labels,formula='') {
+  return {sheetId:'summary',sheet:'Summary',address:'D2',value:'10',formula,total:labels.length,
+    related:labels.map(label=>({sheetId:sheet,sheet,address:label.split(':')[0],label,value:'1'}))};
+}
+
+test('lists stay flat through ten links and consolidate without inventing a rectangle',()=>{
+  const labels=Array.from({length:10},(_,i)=>'A'+(i+1));
+  const trace=traceOf('Debt',labels);
+  const short=new TraceOutline(trace,'dependents');
+  assert.deepEqual(short.visible(false).slice(1).map(e=>e.row.ref.address),labels);
+  trace.related.push(...traceOf("Team's! costs",['B8','B10']).related,...traceOf('Other',['D4']).related);
+  trace.total=trace.related.length;
+  const large=new TraceOutline(trace,'dependents');
+  const [,debt,costs,other]=large.visible(false);
+  assert.equal(debt.row.title,'A1:A10');
+  assert.equal(debt.row.value,'10 cells');
+  assert.equal(costs.row.title,'Links');
+  assert.equal(costs.row.value,'2 refs');
+  assert.equal(costs.row.location,"Team's! costs");
+  assert.equal(costs.row.ref,undefined);
+  assert.equal(other.row.ref.address,'D4');
+  assert.equal(large.listAction(false),'Expand all');
+  large.expand(costs.row);
+  assert.deepEqual(large.visible(false).slice(3,5).map(e=>e.row.ref.address),['B8','B10']);
+  assert.equal(large.visible(false)[3].parent,costs.row);
+  large.toggleAll(false);
+  assert.equal(large.visible(false).length,16);
+  assert.equal(large.listAction(false),'Collapse all');
+  large.toggleAll(false);
+  assert.deepEqual(large.visible(false).map(e=>e.row),[large.root,debt.row,costs.row,other.row]);
+});
+
+test('the formula view retains direct references, distinct counts and parsed order',()=>{
+  const labels=Array.from({length:12},(_,i)=>'C'+(i+1));
+  const formula='=SUM('+labels.concat('$C$1').join(',')+')';
+  const trace=traceOf('Summary',['C1:C12'],formula);
+  const outline=new TraceOutline(trace,'inputs');
+  const header=outline.visible(false)[1].row;
+  assert.equal(header.title,'C1:C12');
+  assert.equal(header.value,'12 cells');
+  assert.equal(outline.visible(true).length,15);
+  outline.toggleAll(false);
+  assert.deepEqual(outline.visible(false).slice(2).map(e=>e.row.ref.address),labels);
+  assert.equal(outline.visible(false)[2].row,outline.visible(true)[2].row);
+  outline.toggleAll(true);
+  assert.equal(outline.visible(true).length,2);
+  assert.equal(outline.visible(false).length,14);
+  outline.toggleAll(true);
+  assert.equal(outline.visible(true).length,15);
+});
+
+test('range expansion is lazy, exact across Z and AA, and individual cells can be traced',()=>{
+  const outline=new TraceOutline(traceOf("O'Brien",['$Z$8:$AA$9']),'inputs');
+  const range=outline.visible(false)[1];
+  assert.equal(range.row.group.members,undefined);
+  assert.equal(range.row.value,'4 cells');
+  outline.expand(range.row);
+  const members=outline.visible(false).slice(2);
+  assert.deepEqual(members.map(e=>e.row.ref.address),['Z8','AA8','Z9','AA9']);
+  assert.ok(members.every(e=>e.parent===range.row && e.branch.root===outline.root));
+  const child=members[0].row;
+  assert.equal(child.location,"O'Brien!Z8");
+  outline.attach({...traceOf('Inputs',['D1']),sheet:"O'Brien",sheetId:"O'Brien",address:'Z8'},child);
+  assert.equal(outline.visible(false)[3].row.location,'Inputs!D1');
+  outline.collapse(range.row);
+  assert.equal(outline.visible(false).length,2);
+  outline.expand(range.row);
+  assert.equal(outline.visible(false)[3].branch.root,child);
+});
+
+test('a grouped branch keeps its siblings, reference order and parent highlight scope',()=>{
+  const outline=new TraceOutline(traceOf('Inputs',['A1','B1']),'inputs');
+  const [,first,last]=outline.visible(false);
+  const cells=Array.from({length:103},(_,i)=>'C'+(i+1));
+  const nested=traceOf('Inputs',cells,'=SUM('+cells.join(',')+')');
+  nested.related[102].value='';
+  const branch=outline.attach({...nested,sheet:'Inputs',sheetId:'Inputs',address:'A1'},first.row);
+  const compact=outline.visible(false);
+  assert.deepEqual(compact.map(e=>e.row.title),['D2','A1','C1:C103','B1']);
+  assert.equal(compact[1].owner,first.branch);
+  assert.equal(compact[1].branch,branch);
+  assert.equal(compact[2].owner,branch);
+  outline.expand(compact[2].row);
+  const full=outline.visible(false);
+  assert.equal(full.at(-1).row,last.row);
+  assert.equal(full.at(-2).row.location,'Inputs!C103');
+  assert.equal(full.at(-2).row.value,undefined,'Unfetched values must load when their page opens');
+  assert.equal(full.at(-2).parent,compact[2].row);
+  outline.toggleAll(false);
+  assert.deepEqual(outline.visible(false).map(e=>e.row.title),['D2','A1','B1']);
+  outline.toggleAll(false);
+  assert.deepEqual(outline.visible(false).map(e=>e.row),full.map(e=>e.row));
+});
+
+test('whole rows and columns split into exact bounded blocks without allocating the full grid',()=>{
+  for (const [label,first,last] of [['$B:$B','B1','B1048576'],['$4:$4','A4','XFD4'],['A1:XFD1048576','A1','XFD1048576']]) {
+    const outline=new TraceOutline(traceOf('Inputs',[label]),'dependents');
+    const group=outline.visible(false)[1].row.group;
+    assert.equal(group.members,undefined);
+    outline.toggleAll(false);
+    assert.ok(group.members.length<=100);
+    assert.equal(group.members[0].ref.address.split(':')[0],first);
+    assert.equal(group.members.at(-1).ref.address.split(':').at(-1),last);
+    let member=group.members.at(-1);
+    for(let level=0;member.group;level++) {
+      assert.ok(level<10);
+      assert.equal(member.group.members,undefined);
+      outline.expand(member);
+      assert.ok(member.group.members.length<=1000);
+      member=member.group.members.at(-1);
+    }
+    assert.equal(member.ref.address,last);
+    outline.toggleAll(false);
+    assert.equal(outline.visible(false).length,2);
+  }
+});
+
+test('bulk expansion bounds generated cells and leaves further blocks available on demand',()=>{
+  const areas=Array.from('ABCDEFGHIJKL',c=>c+'1:'+c+'1000');
+  const outline=new TraceOutline(traceOf('Inputs',areas),'inputs');
+  outline.toggleAll(false);
+  assert.equal(outline.visible(false).length,5014);
+  const last=outline.visible(false).at(-1);
+  assert.equal(last.row.location,'Inputs!L1:L1000');
+  assert.equal(last.expanded,false);
+  outline.expand(last.row);
+  assert.equal(outline.visible(false).at(-1).row.location,'Inputs!L1000');
+  outline.toggleAll(false);
+  assert.equal(outline.visible(false).length,2);
+  const header=outline.visible(false)[1].row;
+  outline.expand(header);
+  assert.equal(outline.visible(false).length,14);
+  outline.collapse(header);
+  const target=last.row.group.members[8];
+  assert.ok(outline.reveal(target,false));
+  assert.equal(outline.visible(false).find(e=>e.row===target).row.location,'Inputs!L9');
+});
+
 test('two toggles remove only our rules and skip disabled colors', async()=>{
   const prior={type:'Custom',custom:{rule:{formula:'=B2>0',load(){}}},delete(){assert.fail('User rule removed');}};
   const all=[prior], applied=[];

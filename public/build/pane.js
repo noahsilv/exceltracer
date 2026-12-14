@@ -15,6 +15,9 @@ let openedAt;
 let previewed;
 let highlighted;
 let closing = false;
+// Office can start the shared runtime in the background before showing a pane.
+let paneShown = false;
+let lastKey;
 let tint;
 const colors = readColors();
 let pending = Promise.resolve();
@@ -69,7 +72,7 @@ function drawFormula() {
     const parts = [];
     if (branch && highlighted) {
         for (const row of branch.references)
-            if (row.part && isHighlighted(row))
+            if (row.part && isHighlighted(row, branch))
                 parts.push(row.part);
         parts.sort((a, b) => a.start - b.start);
     }
@@ -95,24 +98,29 @@ function tintSelection() {
     else
         tint?.clear();
 }
-function render(focus, revealChildren = false) {
+async function render(focus, revealChildren = false) {
     if (!outline || !tree)
         return;
     flat = outline.visible(inTree());
     if (!selectedEntry())
         selected = tree;
+    const index = flat.findIndex(entry => entry.row === selected);
+    pageStart = Math.floor(index / pageSize) * pageSize;
+    const page = flat.slice(pageStart, pageStart + pageSize);
+    await loadReferenceValues(page.map(entry => entry.row));
+    const action = outline.listAction(inTree());
+    button('list').hidden = !action;
+    button('list').textContent = action || '';
     treeSwitch().disabled = nav.mode !== 'inputs';
     byId('scroll').dataset.direction = nav.mode;
     byId('scroll').dataset.tree = String(inTree());
     const body = byId('rows');
     body.replaceChildren();
     let target;
-    const index = Math.max(0, flat.findIndex(entry => entry.row === selected));
-    pageStart = Math.floor(index / pageSize) * pageSize;
     byId('pages').hidden = flat.length <= pageSize;
     button('prev-page').disabled = pageStart === 0;
     button('next-page').disabled = pageStart + pageSize >= flat.length;
-    for (const { row, depth, expandable, expanded, circular } of flat.slice(pageStart, pageStart + pageSize)) {
+    for (const { row, depth, expandable, expanded, circular } of page) {
         const tr = document.createElement('tr');
         tr.tabIndex = row === selected ? 0 : -1;
         tr.setAttribute('aria-current', String(row === selected));
@@ -122,6 +130,12 @@ function render(focus, revealChildren = false) {
             tr.setAttribute('aria-expanded', String(expanded));
         if (row === tree)
             tr.classList.add('source');
+        if (row.group)
+            tr.classList.add('group');
+        if (row === tree && action)
+            tr.title = 'Double-click to ' + action.toLowerCase();
+        if (row.group)
+            tr.title = 'Double-click to ' + (expanded ? 'collapse' : 'expand') + ' this group';
         if (row === selected)
             target = tr;
         const cell = tr.insertCell();
@@ -149,8 +163,22 @@ function render(focus, revealChildren = false) {
         cell.append(twist, !inTree() && row.ref ? row.ref.address : row.title);
         for (const field of [row.info, row.value, row.location])
             tr.insertCell().textContent = field || '';
-        tr.onclick = () => void queue(() => preview(row));
-        tr.ondblclick = () => void queue(() => drill(row, nav.mode));
+        // Selecting the worksheet on the first click can blur WebKit between
+        // clicks. It still delivers the second pointer release, but may drop
+        // click and dblclick. Handle that release once, with a dblclick fallback.
+        const open = () => void queue(() => row.group ? toggle(row) : drill(row, nav.mode));
+        let handled = false;
+        tr.onpointerdown = () => { handled = false; };
+        tr.onpointerup = e => {
+            if (e.button !== 0 || e.detail !== 2 || (e.target instanceof Element && e.target.closest('.twisty')))
+                return;
+            handled = true;
+            open();
+        };
+        tr.onclick = e => { if (e.detail !== 2)
+            void queue(() => preview(row)); };
+        tr.ondblclick = () => { if (!handled)
+            open(); handled = false; };
         body.append(tr);
     }
     button('inputs').setAttribute('aria-pressed', String(nav.mode === 'inputs'));
@@ -167,22 +195,28 @@ async function setTrace(focus = true, prior) {
     highlighted = undefined;
     outline = prior?.outline || new TraceOutline(nav.current, nav.mode);
     tree = outline.root;
-    if (!prior)
-        await loadReferenceValues(outline.loaded(tree).references);
     previewed = tree.ref;
     selected = prior?.selected || tree;
-    render(focus);
+    await render(focus);
     showTraceCount();
 }
 function showTraceCount() {
-    const count = currentBranch()?.references.length || 0;
-    byId('status').textContent = count ? count + ' direct ' + (nav.mode === 'inputs' ? 'precedent' : 'dependent') +
-        (count === 1 ? '' : 's') + ' · → expand · ← collapse'
+    const refs = currentBranch()?.references || [];
+    const count = refs.length;
+    const unit = (nav.mode === 'inputs' ? 'precedent' : 'dependent') + (refs.some(row => row.group) ? ' area' : '');
+    const shortcut = nav.mode === 'inputs' ? 'Ctrl+Q' : 'Ctrl+Shift+Q';
+    const hint = selected === tree && !button('list').hidden ?
+        shortcut + ' to ' + button('list').textContent?.toLowerCase() : '→ expand · ← collapse';
+    byId('status').textContent = count ? count + ' direct ' + unit + (count === 1 ? '' : 's') + ' · ' + hint
         : 'Excel found no direct ' + (nav.mode === 'inputs' ? 'precedents' : 'dependents') + ' for this selection.';
 }
-function isHighlighted(row) {
-    return !!highlighted && row?.ref?.sheetId === highlighted.sheetId && highlighted.branch.references.includes(row) &&
-        (!highlighted.firstOnly || row.ref.address === highlighted.address);
+function rowTarget(row) {
+    return row.group?.kind === 'sheet' ? row.group.members[0].ref : row.ref;
+}
+function isHighlighted(row, owner) {
+    const ref = rowTarget(row);
+    return !!highlighted && owner === highlighted.branch && row !== owner.root && ref?.sheetId === highlighted.sheetId &&
+        (!highlighted.firstOnly || ref.address === highlighted.address);
 }
 function describeStep() {
     const entry = selectedEntry();
@@ -194,8 +228,8 @@ function describeStep() {
     control.textContent = highlighted ? 'Clear highlight' : 'Highlight refs';
     control.title = highlighted ? 'Return to the current row (H)' : 'Select direct references on one worksheet (H)';
     byId('rows').querySelectorAll('tr').forEach((tr, i) => {
-        const item = flat[pageStart + i]?.row;
-        tr.classList.toggle('highlighted', isHighlighted(item));
+        const item = flat[pageStart + i];
+        tr.classList.toggle('highlighted', !!item && isHighlighted(item.row, item.owner));
     });
     if (highlighted) {
         const { count, sheet, firstOnly } = highlighted;
@@ -206,22 +240,31 @@ function describeStep() {
     }
     const i = selected && branch ? branch.references.indexOf(selected) + 1 : 0;
     const label = nav.mode === 'inputs' ? 'Precedent' : 'Dependent';
-    byId('step').textContent = selected === branch?.root
-        ? 'Exploring ' + (selected?.location || '')
-        : (inTree() ? 'Component' : label + ' ' + i + ' of ' + branch?.references.length) +
+    const step = byId('step');
+    const parent = entry?.parent?.group;
+    if (selected === branch?.root)
+        step.textContent = 'Exploring ' + (selected?.location || '');
+    else if (selected?.group?.kind === 'sheet') {
+        step.textContent = selected.value + ' · ' + selected.location + ' · First ' + rowTarget(selected)?.address;
+    }
+    else if (selected?.group)
+        step.textContent = selected.value + ' · ' + selected.location;
+    else if (selected && parent?.kind === 'range' && parent.members) {
+        step.textContent = 'Cell ' + (parent.members.indexOf(selected) + 1) + ' of ' + parent.members.length + ' · ' + selected.location;
+    }
+    else
+        step.textContent = (inTree() ? 'Component' : label + ' ' + i + ' of ' + branch?.references.length) +
             ' · ' + (selected?.location || selected?.title || '');
-    if (selected === branch?.root || !selected?.ref)
+    if (selected === branch?.root || !selected?.ref || selected.group)
         byId('target-formula').textContent = '';
 }
 // Excel remembers each sheet's last selection. Before we leave a preview sheet
 // with a group selected, collapse that group so a later edit affects one cell.
-async function leaveGroup(next) {
-    const group = highlighted;
+async function leaveGroup(next, previous = previewed) {
+    const group = highlighted || (selected?.group && previous);
     highlighted = undefined;
     if (group && group.sheetId !== next?.sheetId && /[:,]/.test(group.address) && await stillSelected(group)) {
-        const first = group.branch.trace.related.find(area => area.sheetId === group.sheetId);
-        if (first)
-            await selectReference(first);
+        await selectReference(group, true);
     }
 }
 // Moving with the mouse or changing sheets should never drag the user back.
@@ -247,7 +290,7 @@ async function toggleHighlight() {
         await preview(selected);
         return;
     }
-    const group = sheetHighlight(branch.trace, selected.ref || branch.root.ref, canSelectAreas());
+    const group = sheetHighlight(branch.trace, rowTarget(selected) || branch.root.ref, canSelectAreas());
     if (!group)
         return;
     tint?.clear();
@@ -255,7 +298,7 @@ async function toggleHighlight() {
     highlighted = { ...group, branch };
     previewed = group;
     byId('status').textContent = 'H clears the highlight. Esc returns to the source and closes.';
-    render(true);
+    await render(true);
 }
 async function preview(row) {
     const index = flat.findIndex(item => item.row === row);
@@ -264,15 +307,15 @@ async function preview(row) {
     const { branch } = flat[index];
     tint?.clear();
     byId('target-formula').textContent = '';
-    const target = row.ref || branch.root.ref;
+    const target = rowTarget(row) || branch.root.ref;
     if (target) {
         try {
             await leaveGroup(target);
             const result = await selectReference(target);
             previewed = target;
-            if (row.ref && (row !== branch.root || !/[,:]/.test(target.address)))
+            if (row.ref && !row.group && (row !== branch.root || !/[,:]/.test(target.address)))
                 row.value = result.value;
-            if (row.ref && row !== branch.root && result.formula) {
+            if (row.ref && !row.group && row !== branch.root && result.formula) {
                 byId('target-formula').textContent = (target.address.includes(':') ? 'First cell: ' : '') + result.formula;
             }
         }
@@ -287,7 +330,7 @@ async function preview(row) {
     if (previewed)
         showTraceCount();
     if (index < pageStart || index >= pageStart + pageSize) {
-        render(true);
+        await render(true);
         return;
     }
     const elements = byId('rows').querySelectorAll('tr');
@@ -322,32 +365,65 @@ async function toggle(row) {
         if (formula && row !== tree)
             byId('target-formula').textContent = formula;
     }
-    else if (row.ref && !outline.loaded(row)) {
+    else if (row.ref && !row.group && !outline.loaded(row)) {
         // Inspect only this branch. Selecting another cell here would steal
         // focus from the row and make Up skip the branch we have just opened.
         byId('status').textContent = 'Loading ' + (nav.mode === 'inputs' ? 'precedents' : 'dependents') + '…';
         const trace = await inspect(nav.mode, row.ref, false);
-        await loadReferenceValues(outline.attach(trace, row).references);
+        outline.attach(trace, row);
     }
     else
         outline.expand(row);
-    render(true, !entry.expanded);
+    await render(true, !entry.expanded);
     if (!selectedEntry()?.expandable && row.ref) {
         byId('status').textContent = 'No direct ' + (nav.mode === 'inputs' ? 'precedents' : 'dependents') + ' for ' + row.location + '.';
     }
     else
         showTraceCount();
 }
+async function toggleList() {
+    if (!outline || !tree)
+        return;
+    if (highlighted || selected !== tree)
+        await preview(tree);
+    outline.toggleAll(inTree());
+    await render(true, true);
+    showTraceCount();
+}
 async function drill(row, mode) {
-    if (!row?.ref) {
-        if (row?.children?.length)
+    if (row === tree && mode === nav.mode)
+        return toggleList();
+    if (!row)
+        return;
+    const target = row.group?.kind === 'sheet' && mode !== nav.mode ? rowTarget(row) : row.ref;
+    if (!target) {
+        if (row.group || row.children?.length)
             await toggle(row);
         return;
     }
-    const ref = { sheetId: row.ref.sheetId, address: row.ref.address };
-    await leaveGroup(ref);
-    await nav.jump(ref, mode, outline && { outline, selected: row });
+    await leaveGroup(target);
+    await nav.jump(target, mode, outline && { outline, selected: row });
     await setTrace();
+}
+async function shortcut(mode) {
+    // Mac Excel can route the key to Office.actions even when a row has focus.
+    // A manual move in the grid always starts a new trace at the new selection.
+    if (paneShown && openedAt && selected && previewed && !closing && await stillSelected(previewed)) {
+        return drill(selected, mode);
+    }
+    await fromSheet(mode);
+}
+function traceKey(mode, route) {
+    // A single physical keypress can reach both Excel's Office action and the
+    // WebView. Pair opposite routes on arrival, before asynchronous Excel work.
+    // Consecutive presses from the same route always count separately.
+    const at = performance.now();
+    if (lastKey && lastKey.mode === mode && lastKey.route !== route && at - lastKey.at < 300) {
+        lastKey = undefined;
+        return pending;
+    }
+    lastKey = paneShown ? { mode, route, at } : undefined;
+    return queue(() => route === 'office' ? shortcut(mode) : drill(selected, mode));
 }
 async function fromSheet(mode) {
     if (highlighted && selected && await stillSelected(highlighted))
@@ -355,6 +431,7 @@ async function fromSheet(mode) {
     await nav.refresh(mode, true);
     openedAt = nav.current && { sheetId: nav.current.sheetId, address: nav.current.address };
     await Office.addin.showAsTaskpane();
+    paneShown = true;
     closedRoot = undefined;
     await setTrace();
 }
@@ -385,6 +462,8 @@ async function back() {
 }
 async function close(restore, hostClosed = false) {
     tint?.clear();
+    paneShown = false;
+    lastKey = undefined;
     const source = openedAt;
     const previous = previewed;
     const group = highlighted;
@@ -396,7 +475,7 @@ async function close(restore, hostClosed = false) {
         // For the host X, respect any selection the user made outside the pane.
         if (restore && source && (!hostClosed || (previous && await stillSelected(previous)))) {
             try {
-                await leaveGroup(source);
+                await leaveGroup(source, previous);
             }
             finally {
                 await selectReference(source);
@@ -455,6 +534,7 @@ function move(key) {
     if (next)
         return preview(next);
 }
+document.addEventListener('pointerdown', () => { lastKey = undefined; }, true);
 document.addEventListener('keydown', e => {
     if (e.isComposing || e.metaKey || e.altKey)
         return;
@@ -469,10 +549,17 @@ document.addEventListener('keydown', e => {
         return;
     const ctrl = e.ctrlKey;
     const key = e.key.toLowerCase();
+    if (ctrl && key === 'q') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat)
+            void traceKey(e.shiftKey ? 'dependents' : 'inputs', 'pane');
+        return;
+    }
+    if (!['control', 'shift'].includes(key))
+        lastKey = undefined;
     let action;
-    if (ctrl && key === 'q')
-        action = () => drill(selected, e.shiftKey ? 'dependents' : 'inputs');
-    else if (ctrl && e.shiftKey && key === 'm')
+    if (ctrl && e.shiftKey && key === 'm')
         action = mapSheet;
     else if (ctrl && key === 'backspace')
         action = back;
@@ -514,18 +601,17 @@ Office.onReady(async (info) => {
         if (openedAt && !closing && document.activeElement?.closest('#rows'))
             tintSelection();
     });
-    const commands = {
-        TraceInputs: () => fromSheet('inputs'), TraceUsers: () => fromSheet('dependents'),
-        ToggleMap: mapSheet, ReturnCell: back
-    };
-    for (const [name, action] of Object.entries(commands))
-        Office.actions.associate(name, () => queue(action));
+    Office.actions.associate('TraceInputs', () => traceKey('inputs', 'office'));
+    Office.actions.associate('TraceUsers', () => traceKey('dependents', 'office'));
+    Office.actions.associate('ToggleMap', () => queue(mapSheet));
+    Office.actions.associate('ReturnCell', () => queue(back));
     Office.actions.associate('MapFromRibbon', (event) => {
         void queue(mapSheet).finally(() => event.completed());
     });
     for (const mode of ['inputs', 'dependents'])
         button(mode).onclick = () => void queue(() => fromSheet(mode));
     button('highlight').onclick = () => void queue(toggleHighlight);
+    button('list').onclick = () => void queue(toggleList);
     button('back').onclick = () => void queue(back);
     button('close').onclick = () => dismiss(true);
     button('prev-page').onclick = () => void queue(() => preview(flat[Math.max(0, pageStart - pageSize)].row));
@@ -535,7 +621,9 @@ Office.onReady(async (info) => {
             return;
         const keep = selected;
         const parent = currentBranch()?.root;
-        render(false);
+        if (keep && !outline.reveal(keep, inTree()) && parent)
+            outline.reveal(parent, inTree());
+        await render(false);
         const match = flat.find(({ row }) => row === keep) || flat.find(({ row }) => row === parent);
         await preview(match?.row || tree);
     });
@@ -611,6 +699,7 @@ Office.onReady(async (info) => {
     if (Office.addin.onVisibilityModeChanged) {
         // The shared runtime stays alive after the native pane or floating window closes.
         void Office.addin.onVisibilityModeChanged(({ visibilityMode }) => {
+            paneShown = visibilityMode !== Office.VisibilityMode.hidden;
             if (visibilityMode === Office.VisibilityMode.hidden) {
                 if (openedAt && !closing)
                     void queue(() => close(true, true));

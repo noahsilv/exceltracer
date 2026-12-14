@@ -5,9 +5,11 @@ Select a cell in Excel and press **Control+Q** to see what feeds it or **Control
 | In the explorer | Result |
 | --- | --- |
 | Up / Down or click a row | Preview a visible row in the worksheet. Up from the first child returns to its parent, then continues through the earlier rows. |
-| Right | Expand all direct precedents or dependents under the selected row. Right again selects the first child. The other branches stay open. |
+| Right | Open a worksheet group, a range or the direct links of a cell. Right again selects the first child. Other branches stay open. |
 | Left | Collapse an open branch. From a closed row or a leaf, return to its parent. |
-| Double-click a reference | Open a separate list for that cell or block. At its top, Up or Left resumes the original row in the earlier list. |
+| **Expand all** / **Collapse all** | Open or fold the current list. You can also double-click the top row or repeat **Control+Q** for precedents or **Control+Shift+Q** for dependents there. |
+| Double-click a group or range | Open or fold just that group. |
+| Double-click an individual reference | Start a separate list for that cell. At its top, Up or Left returns to the earlier list. |
 | H or **Highlight refs** | Select the current branch’s direct references on the selected row’s sheet. Press again to return to that row. |
 | Home | Return to the top of the current list. |
 | Escape or **Close (Esc)** | Clear the preview, return to the opening selection and close the pane or floating explorer. |
@@ -18,6 +20,14 @@ See the [feature status and desktop test cases](TESTING.md) for supported workfl
 
 **Try the arrows.** On **Summary!B2**, press **Control+Q**, then **Down → Right**. The pane keeps Summary and Debt visible and opens Cash Flow!B4 to show B2 (200) and B3 (50). Press **Down** twice and then **Up** three times to return to Summary!B2. You can also click a row’s triangle to open or close it. Links load one branch at a time. A return arrow marks a circular link back to an ancestor.
 
+## Exploring long lists
+
+In the default view, a branch with **more than ten direct links** groups them by worksheet. A sheet with one link keeps its individual row. Select a worksheet heading to preview the first link. Press **Right** to see the members. A range such as **H2:H104** contains every cell in that rectangle. For scattered references the row shows **Links** and a count, so gaps stay out of the preview.
+
+Use **Home** to return to the first row and repeat the current shortcut to open or fold the list. For example, 24 scattered dependents on two sheets can appear as two groups of 12. **Control+Shift+Q** on the top row opens both. Press it again to fold them. **Expand all** includes branches you have already explored. To trace a new level, select a cell and press **Right**.
+
+Ranges of up to 1,000 cells open into individual cells. Larger ranges open in blocks. Use **Right** on a block to see more. A single **Expand all** generates at most 5,000 rows from ranges. Any remaining blocks can still be opened individually. The pane displays 100 rows per page and the arrow keys cross page boundaries. To trace a whole range as a new list, select its row and press the shortcut for the direction you want.
+
 ## Run on a Mac
 
 1. Use Microsoft 365 desktop Excel for Mac with add-ins enabled and Node.js 22 or newer. The same portable files run on Intel and Apple silicon with the corresponding Node installation.
@@ -25,6 +35,8 @@ See the [feature status and desktop test cases](TESTING.md) for supported workfl
 3. Approve the Keychain prompt for the **Formula Trace localhost** certificate. The launcher serves the add-in on HTTPS port 3000 and attempts to install its manifest in Excel’s per-user sideload catalog. Excel loads Office.js from Microsoft’s CDN.
 4. In the sample **Debt-Model-Mac.xlsx**, select **Home → Add-ins → Formula Trace** under Developer Add-ins. If the tile appears dimmed, press Tab until Formula Trace is outlined, then press Return. If it is missing after a new sideload, quit and reopen Excel while the launcher is running.
 5. Select **Summary!B2** and press **Control+Q**. If Excel offers competing shortcuts, choose **Precedents (Formula Trace)**. Press Down twice to visit **Cash Flow!B4** and **Debt!B4**. Press Escape, then **Control+Shift+Q** and choose **Dependents (Formula Trace)** to find the two B7 formulas. On a Mac, **Command+Q** quits Excel.
+
+Allow Excel to finish opening the workbook before using the shortcut. On a newly opened workbook, if the pane does not appear on the first press, try the shortcut again or choose **Home → Explore Formula**. After updating a running build, choose **Add-in options → Reload** in the Formula Trace pane to load the new code.
 
 ### If macOS protects Excel’s folder
 
@@ -38,7 +50,9 @@ Keep the launcher open during use. Control+C stops the server, closes the local 
 
 On supported Mac desktops the original formula at the current level is blue and the active reference is amber. If both are visible on the same sheet, you see both colors. The local Mac helper draws transparent, click-through rectangles over the Excel grid. The pane sends only rectangle coordinates, color choices and a random session ID to the launcher on localhost. Cell text, formulas, sheet names and file paths stay out of that request. The helper requires Apple’s Swift tools (Xcode or its Command Line Tools) and ExcelApiDesktop 1.1. It needs no screen recording or Accessibility permissions.
 
-The tint follows the current reference while Excel is in front. If you see **Color paused**, bring Excel forward and select a row in the explorer. Colors clear when you close the explorer. If the pane stops sending updates, the overlay expires in about a second. Excel’s own range selection remains available on other platforms, in split or right-to-left views and when the helper is unavailable. Excel may remember the active selection when saving a workbook. Previewing a reference writes no cell formatting, rules or shapes. **Map** is a separate command that adds conditional formatting until toggled off.
+The tint follows the current reference while Excel is in front. If you see **Color paused**, bring Excel forward and select a row in the explorer. Colors clear when you close the explorer. If the pane stops sending updates, the overlay expires in about a second. Excel’s own range selection remains available on other platforms, in split or right-to-left views and when the helper is unavailable.
+
+**Already shaded cells keep their formatting.** The tint temporarily blends with the existing fill on screen. Tracing leaves fills, fonts, borders and conditional-format rules intact, even when you save during a preview. Excel can save the active selection as view state. **Esc** in the explorer clears the preview, closes the pane and returns to the opening selection. When leaving a preview range on another sheet, Formula Trace reduces it to the first cell if you have kept that selection. **Map** is a separate command that adds conditional formatting until toggled off.
 
 **H** groups references on the active row’s worksheet, or on the first referenced worksheet when there are no links on the source sheet. Move to a row on another sheet and press H to see that sheet’s group. ExcelApi 1.18 supports disjoint selections. On older builds, or if an address list is too long for Excel, the first area is selected. The native tint shows up to 24 visible areas at once. [Excel’s RangeAreas reference](https://learn.microsoft.com/en-us/javascript/api/excel/excel.rangeareas) · [Desktop-only APIs](https://learn.microsoft.com/en-us/javascript/api/requirement-sets/excel/excel-api-desktop-1-1-requirement-set)
 
@@ -68,6 +82,7 @@ Close the earlier launcher and its sample workbook before starting this build. U
 | Press **Ctrl+Shift+M** again. | The original pink fill and bold font on E4 are visible. On a disposable copy, save and reopen with the map on and repeat the removal check. |
 | Select **Summary!B2**, press **Ctrl+Q**, then arrow down through the tree. | DSCR is 1.50x. The references to Cash Flow!B4 and Debt!B4 show 150 and 100. Previewing a reference selects it on the worksheet while the summary formula stays in the pane. |
 | With Debt!B4 selected, press **Right**, **Down**, then **Up**. | Right reveals B2 (25) and B3 (75) beneath the debt-service formula. Down previews interest expense and Up returns to Debt!B4. Left collapses its children. |
+| On **Debt!B5**, press **Control+Q**, **Down**, then **Right**. | The SUM range B2:B3 opens to show B2 (25) and B3 (75). Press Right to enter the range and Up to return to its heading. |
 | Select **Cash Flow!B2** and press **Control+Shift+Q**, **Down**, then **Right** three times. | Cash Flow!B4 expands, the next Right moves to Summary!B2, and the last Right expands both B7 dependents. Down twice and Up four times returns to Cash Flow!B2. |
 | Select **Summary!B2** in the grid and press **Ctrl+Shift+Q**, then **Down** twice. | The two dependent formulas are on Cash Flow!B7 and Debt!B7. Each step activates the corresponding sheet and selects B7. Excel supplies the dependent order. |
 | Select **Map example!B6**, press **Ctrl+Q** and enable **Formula tree**. | IF has condition, true and false branches. Left and Right collapse and expand branches. Home selects the current root. Esc returns to the initial selection and closes. Enter closes at the previewed reference. |
