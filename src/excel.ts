@@ -5,8 +5,52 @@ export interface Trace extends CellRef {
   sheet: string; formula: string; value: string; related: Related[]; total: number;
 }
 
+// The manifest allows ExcelApi 1.13. RangeAreas.select arrived in 1.18.
+export function canSelectAreas() {
+  return Office.context.requirements.isSetSupported('ExcelApi', '1.18');
+}
+
+export interface Highlight extends CellRef {
+  sheet: string;
+  count: number;
+  firstOnly: boolean;
+}
+
+// Use Excel's actual direct relationships, not arbitrary text from a formula.
+// A multi-area selection is confined to one worksheet and carries no formatting.
+export function sheetHighlight(trace: Trace, focus: CellRef | undefined, multi: boolean): Highlight | undefined {
+  const first = trace.related.find(area => area.sheetId === focus?.sheetId) ?? trace.related[0];
+  if (!first) return;
+  const addresses = trace.related.filter(area => area.sheetId === first.sheetId).map(area => area.label);
+  const joined = addresses.join(',');
+  // Keep large selections within Excel's address length limit. Never truncate a range.
+  const firstOnly = addresses.length > 1 && (!multi || joined.length > 8192);
+  return {sheet:first.sheet, sheetId:first.sheetId, address:firstOnly ? first.label : joined,
+    count:firstOnly ? 1 : addresses.length, firstOnly};
+}
+
 function localAddress(range: Excel.Range) {
   return range.address.slice(range.address.lastIndexOf('!') + 1);
+}
+
+function canonical(address:string) {
+  return address.replace(/\$/g,'').toUpperCase().split(',').sort().join(',');
+}
+
+export function sameSelection(selection:Excel.RangeAreas,ref:CellRef) {
+  return selection.worksheet.id===ref.sheetId &&
+    canonical(selection.areas.items.map(localAddress).join(','))===canonical(ref.address);
+}
+
+// Never move a user's subsequent manual selection when the host hides the pane.
+export async function stillSelected(ref: CellRef) {
+  return Excel.run(async ctx => {
+    const selection = ctx.workbook.getSelectedRanges();
+    selection.worksheet.load('id');
+    selection.areas.load('items/address');
+    await ctx.sync();
+    return sameSelection(selection,ref);
+  });
 }
 
 function isMissingRelationship(error: unknown) {
@@ -77,7 +121,8 @@ export async function inspect(mode: Mode, target?: CellRef, selectTarget = true)
     });
     if (target && selectTarget) {
       selection.worksheet.activate();
-      selection.select();
+      if (sources.length > 1 && canSelectAreas()) selection.select();
+      else first.select();
       await context.sync();
     }
     return trace;
@@ -89,7 +134,7 @@ export async function selectReference(ref: CellRef) {
     const sheet = ctx.workbook.worksheets.getItem(ref.sheetId);
     const [leading, second] = ref.address.split(',', 2);
     const leadingRange = sheet.getRange(leading);
-    const range = second ? sheet.getRanges(ref.address) : leadingRange;
+    const range = second && canSelectAreas() ? sheet.getRanges(ref.address) : leadingRange;
     const first = leadingRange.getCell(0, 0);
     const canScroll = Office.context.requirements.isSetSupported('ExcelApiDesktop', '1.1');
     first.load(canScroll ? 'text,formulas,left,top,width,height' : 'text,formulas');
@@ -99,8 +144,20 @@ export async function selectReference(ref: CellRef) {
     if (canScroll) {
       // Keep the full block selected, but scroll to its leading cell even for whole-column references.
       try {
-        ctx.workbook.application.activeWindow.scrollIntoView(first.left, first.top, first.width, first.height);
-        await ctx.sync();
+        const window = ctx.workbook.application.activeWindow;
+        const visible = window.visibleRange;
+        // Scrolling an already visible cell moves it to the corner on Mac,
+        // hiding row labels and column headings that explain the reference.
+        if (visible) {
+          visible.load('left,top,width,height');
+          await ctx.sync();
+        }
+        if (!visible || first.left < visible.left || first.top < visible.top ||
+            first.left + first.width > visible.left + visible.width ||
+            first.top + first.height > visible.top + visible.height) {
+          window.scrollIntoView(first.left, first.top, first.width, first.height);
+          await ctx.sync();
+        }
       } catch {
         // The selection already succeeded. Some desktop windows cannot scroll (for example, a frozen pane).
       }

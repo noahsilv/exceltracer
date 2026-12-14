@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { inspect } from '../public/build/excel.js';
+import { inspect, selectReference, sheetHighlight, stillSelected } from '../public/build/excel.js';
 import { Navigator } from '../public/build/navigation.js';
 
 function mockExcel() {
+  globalThis.Office = {context:{requirements:{isSetSupported:(name,version) =>
+    name === 'ExcelApi' && version === '1.18'}}};
   let active;
   let selection;
   let nextError;
@@ -118,7 +120,6 @@ test('preview activates the reference sheet, selects the whole range and scrolls
     worksheets:{getItem(id){assert.equal(id,'debt-id');return sheet;}},
     application:{activeWindow:{scrollIntoView(...args){calls.push(args);}}}
   },sync:async()=>{calls.push('sync');}})};
-  const {selectReference}=await import('../public/build/excel.js');
   assert.deepEqual(await selectReference({sheetId:'debt-id',address:'H40:H80'}),{value:'25',formula:'=A1+1'});
   assert.deepEqual(calls,['activate','select','sync',[340,710,60,16],'sync']);
 });
@@ -148,4 +149,44 @@ test('disjoint trace keeps every source, ignores empty branches and restores the
   await nav.jump(nav.current.related[1]);
   await nav.back();
   assert.deepEqual(mock.selected().map(r=>r.address),["'Debt'!B2","'Debt'!C8","'Debt'!B3"]);
+});
+
+test('highlight keeps whole areas on one sheet, never overwrites formats, and detects manual moves',async()=>{
+  const mock=mockExcel();
+  const debt=mock.sheets.get('Debt');
+  const cell=debt.getRange('B2');
+  const style={fill:'pink',bold:true,border:'blue',rules:['B2>0']};
+  Object.defineProperty(cell,'format',{get(){throw Error('format access');}});
+  Object.defineProperty(cell,'conditionalFormats',{get(){throw Error('rule access');}});
+  cell.style=structuredClone(style);
+  mock.cell('Debt','D8',8);
+  mock.inputs.set('Summary!B2',[cell,mock.cell('Debt','D8:D20',8,'',13),mock.sheets.get('Cash Flow').getRange('B4')]);
+  const trace=await inspect('inputs');
+  const highlight=sheetHighlight(trace,trace,true);
+  assert.deepEqual(highlight,{sheetId:'Debt',sheet:'Debt',address:'B2,D8:D20',count:2,firstOnly:false});
+  assert.equal(sheetHighlight(trace,trace.related[2],true).address,'B4');
+  assert.equal(sheetHighlight({...trace,related:[]},trace,true),undefined);
+  await selectReference(highlight);
+  assert.equal(await stillSelected({...highlight,address:'$D$8:$D$20,$B$2'}),true);
+  await selectReference(trace);
+  assert.equal(await stillSelected(highlight),false);
+  assert.deepEqual(cell.style,style);
+});
+
+test('ExcelApi 1.13–1.17 can inspect disjoint inputs but only select the first area',async()=>{
+  const mock=mockExcel();
+  globalThis.Office.context.requirements.isSetSupported=(name,version)=>{
+    if(name==='ExcelApi') assert.equal(version,'1.18');
+    return false;
+  };
+  const ref={sheetId:'Debt',address:'B2,B3'};
+  const trace=await inspect('dependents',ref);
+  assert.equal(trace.address,ref.address);
+  assert.equal(mock.selected(),undefined);
+  assert.equal(mock.active().address,"'Debt'!B2");
+  await selectReference({...ref,address:'B3,B2'});
+  assert.equal(mock.selected(),undefined);
+  assert.equal(mock.active().address,"'Debt'!B3");
+  const group=sheetHighlight(await inspect('inputs',{...ref,address:'B4'}),ref,false);
+  assert.deepEqual(group,{sheetId:'Debt',sheet:'Debt',address:'B2',count:1,firstOnly:true});
 });

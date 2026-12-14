@@ -3,6 +3,17 @@ window.commands = {};
 window.active = 'Summary!B2';
 window.activeSheet = 'Summary';
 window.visible = true;
+window.formatAccesses = 0;
+let onVisibility, onSelection;
+window.hostVisibility = shown => {
+  window.visible = shown;
+  onVisibility?.({visibilityMode:shown ? 'Taskpane' : 'Hidden'});
+};
+window.manualSelection = key => {
+  window.active=key;
+  window.activeSheet=key.split('!')[0];
+  onSelection?.();
+};
 const sample = {
   'Summary!B2': ["='Cash Flow'!B4/Debt!B4", '1.50x', ['Cash Flow!B4', 'Debt!B4']],
   'Cash Flow!B4': ['=B2-B3', '150', ['Cash Flow!B2', 'Cash Flow!B3']],
@@ -12,7 +23,10 @@ const sample = {
   'Cash Flow!B2': [200, '200', []],
   'Cash Flow!B3': [50, '50', []],
   'Cash Flow!B7': ['=Summary!B2-1', '0.50x', ['Summary!B2']],
-  'Debt!B7': ['=IF(Summary!B2>=1,"Pass","Fail")', 'Pass', ['Summary!B2']]
+  'Debt!B7': ['=IF(Summary!B2>=1,"Pass","Fail")', 'Pass', ['Summary!B2']],
+  'Map example!G6': ['=E4+B4+Debt!B4', '230', ['Map example!E4','Map example!B4','Debt!B4']],
+  'Map example!E4': [80, '80', []],
+  'Map example!B4': [50, '50', []]
 };
 let empty = false;
 
@@ -29,7 +43,10 @@ function group(items) {
   return {
     worksheet: items[0].worksheet,
     areas: {items, load() {}},
-    select() { items[0].select(); }
+    select() {
+      items[0].select();
+      window.active=window.activeSheet+'!'+items.map(item=>item.address.split('!')[1]).join(',');
+    }
   };
 }
 
@@ -43,12 +60,15 @@ function range(key) {
   const [formula, value, precedents] = sample[key];
   return {
     worksheet: sheet(name), address: "'" + name + "'!" + address,
+    get format() { window.formatAccesses++; throw Error('Trace touched formatting'); },
+    get conditionalFormats() { window.formatAccesses++; throw Error('Trace touched rules'); },
     text: [[value]], formulas: [[formula]], rowCount: 1, columnCount: 1,
     left: 50, top: 35, width: 45, height: 18, load() {}, getCell: () => range(key),
     select() {
       if (window.activeSheet !== name) throw Error('Wrong sheet active');
       window.active = key;
       document.activeElement?.blur();
+      onSelection?.();
     },
     getDirectPrecedents: () => related(precedents),
     getDirectDependents: () => related(Object.keys(sample).filter(k => sample[k][2].includes(key)))
@@ -57,20 +77,32 @@ function range(key) {
 
 window.Office = {
   HostType: {Excel: 'Excel'},
-  context: {requirements: {isSetSupported: () => true}},
-  actions: {associate(id, fn) { window.commands[id] = fn; }},
+  PlatformType: {Mac:'Mac'},
+  context: {platform:'Mac',requirements: {isSetSupported: () => true}},
+  actions: {
+    associate(id, fn) { window.commands[id] = fn; },
+    async getShortcuts() { return {TraceInputs:'Ctrl+Q',TraceUsers:'Ctrl+Shift+Q'}; }
+  },
+  VisibilityMode: {hidden:'Hidden', taskpane:'Taskpane'},
   addin: {
-    async showAsTaskpane() { window.visible = true; },
-    async hide() { window.visible = false; }
+    async showAsTaskpane() { window.hostVisibility(true); },
+    async hide() { window.hostVisibility(false); },
+    async onVisibilityModeChanged(fn) { onVisibility=fn; return async()=>{onVisibility=undefined;}; }
   },
   onReady: fn => fn({host: 'Excel'})
 };
 window.Excel = {
   run: fn => fn({
     workbook: {
-      getSelectedRanges: () => group([range(window.active)]),
-      worksheets: {getItem: sheet},
-      application: {activeWindow: {scrollIntoView() {}}}
+      getSelectedRanges: () => sheet(window.activeSheet).getRanges(window.active.split('!')[1]),
+      onSelectionChanged:{add(fn){ onSelection=fn; }},
+      onActivated:{add(){}},
+      worksheets: {getItem: sheet,onActivated:{add(){}}},
+      application: {activeWindow: {
+        load(){}, scrollIntoView() {},
+        visibleRange:{left:0,top:0,width:800,height:400,load(){}},
+        pointsToScreenPixelsX:x=>({value:x+35}), pointsToScreenPixelsY:y=>({value:y+244})
+      }}
     },
     async sync() {
       await new Promise(resolve => setTimeout(resolve, 2));

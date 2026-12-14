@@ -1,6 +1,16 @@
 # Formula Trace for Excel on Mac
 
-Explore a formula with the keyboard. Control+Q lists its precedents and Control+Shift+Q lists its dependents. Up and Down activate each referenced sheet and select the relevant cell or range. Right follows a reference one level deeper. Left returns to the previous list at the step you left. Control+Shift+M toggles a formula map on the active sheet.
+Select a cell in Excel and press **Control+Q** to see what feeds it or **Control+Shift+Q** to see which formulas use it. Follow references across worksheets with the arrow keys. **Escape** closes the explorer and returns to the original selection, even after a drill-down.
+
+| In the explorer | Result |
+| --- | --- |
+| Up / Down or click a row | Preview a reference in the worksheet. The source formula stays visible in the pane. |
+| Right / Left | Follow the reference or return to the previous list at the same row. |
+| H or **Highlight refs** | Select the direct references on the current row’s sheet. Press again to return to that row. |
+| Home | Return to the root of the current level. |
+| Escape or **Close (Esc)** | Clear the preview, return to the opening selection and close the pane or floating explorer. |
+| Enter | Close and keep the previewed destination. |
+| Control+Shift+M | Toggle the separate, workbook-saved Formula Map on the active sheet. |
 
 See the [feature status and desktop test cases](TESTING.md) for supported workflows and open checks.
 
@@ -8,13 +18,27 @@ See the [feature status and desktop test cases](TESTING.md) for supported workfl
 
 1. Use Microsoft 365 desktop Excel for Mac with add-ins enabled and Node.js 22 or newer. The same portable files run on Intel and Apple silicon with the corresponding Node installation.
 2. Save your work and quit Excel before the first launch so Excel picks up the new manifest. Clone this repository or extract its ZIP. Open **Start Formula Trace.command**. From Terminal you can run `bash "Start Formula Trace.command"` in the project folder. The compiled pane and its launcher are included.
-3. Approve the Keychain prompt for the **Formula Trace localhost** certificate. The launcher serves the add-in on HTTPS port 3000 and copies its manifest to Excel’s per-user sideload catalog. Excel loads Office.js from Microsoft’s CDN.
-4. The launcher opens **Debt-Model-Mac.xlsx**. In Excel, select **Home → Add-ins → Formula Trace**. If the catalog has not refreshed, quit and reopen Excel while the launcher is running.
-5. Select **Summary!B2**, press **Control+Q**, then press **Down** twice. The references are **Cash Flow!B4** and **Debt!B4**. From **Summary!B2**, **Control+Shift+Q** gives the two reverse links on those sheets. Use **Control**, since **Command+Q** quits Excel.
+3. Approve the Keychain prompt for the **Formula Trace localhost** certificate. The launcher serves the add-in on HTTPS port 3000 and attempts to install its manifest in Excel’s per-user sideload catalog. Excel loads Office.js from Microsoft’s CDN.
+4. In the sample **Debt-Model-Mac.xlsx**, select **Home → Add-ins → Formula Trace** under Developer Add-ins. If the tile appears dimmed, press Tab until Formula Trace is outlined, then press Return. If it is missing after a new sideload, quit and reopen Excel while the launcher is running.
+5. Select **Summary!B2** and press **Control+Q**. If Excel offers competing shortcuts, choose **Precedents (Formula Trace)**. Press Down twice to visit **Cash Flow!B4** and **Debt!B4**. Press Escape, then **Control+Shift+Q** and choose **Dependents (Formula Trace)** to find the two B7 formulas. On a Mac, **Command+Q** quits Excel.
 
-Keep the launcher window open during use. Control+C stops the server and removes this session’s certificate from the login keychain. After an abrupt exit the next launch checks for its previous certificate. To remove the sideload registration, remove `030c881e-c1db-4256-b653-21a708cec84d.manifest.xml` from `~/Library/Containers/com.microsoft.Excel/Data/Documents/wef/` with Excel closed.
+### If macOS protects Excel’s folder
 
-[Microsoft’s Mac sideloading instructions](https://learn.microsoft.com/en-us/office/dev/add-ins/testing/sideload-an-office-add-in-on-mac)
+The launcher keeps serving the pane if Excel’s catalog rejects the write. Use [Microsoft’s manual Finder procedure](https://learn.microsoft.com/en-us/office/dev/add-ins/testing/sideload-an-office-add-in-on-mac) to copy this repository’s `manifest.xml` into `~/Library/Containers/com.microsoft.Excel/Data/Documents/wef`. Keep one copy of this add-in’s manifest. Leave unrelated add-ins in place.
+
+For later launches with the manifest already in place, double-click **Serve Formula Trace.command** or run `bash "Start Formula Trace.command" --serve-only` in this project folder. It starts HTTPS and uses the same Keychain prompt without accessing Excel’s container or opening Excel. Open the sample workbook yourself.
+
+Keep the launcher open during use. Control+C stops the server, closes the local tint helper and removes this session’s certificate from the login keychain. The next launch checks for the previous certificate after an abrupt exit. To unregister Formula Trace, close Excel and remove just its manifest from the catalog. The launcher’s filename is `030c881e-c1db-4256-b653-21a708cec84d.manifest.xml`. The Finder copy is usually named `manifest.xml`.
+
+### Temporary cell colors
+
+On supported Mac desktops the original formula at the current level is blue and the active reference is amber. If both are visible on the same sheet, you see both colors. The local Mac helper draws transparent, click-through rectangles over the Excel grid. The pane sends only rectangle coordinates, color choices and a random session ID to the launcher on localhost. Cell text, formulas, sheet names and file paths stay out of that request. The helper requires Apple’s Swift tools (Xcode or its Command Line Tools) and ExcelApiDesktop 1.1. It needs no screen recording or Accessibility permissions.
+
+The tint follows the current reference while Excel is in front. If you see **Color paused**, bring Excel forward and select a row in the explorer. Colors clear when you close the explorer. If the pane stops sending updates, the overlay expires in about a second. Excel’s own range selection remains available on other platforms, in split or right-to-left views and when the helper is unavailable. Excel may remember the active selection when saving a workbook. Previewing a reference writes no cell formatting, rules or shapes. **Map** is a separate command that adds conditional formatting until toggled off.
+
+**H** groups references on the active row’s worksheet, or on the first referenced worksheet when there are no links on the source sheet. Move to a row on another sheet and press H to see that sheet’s group. ExcelApi 1.18 supports disjoint selections. On older builds, or if an address list is too long for Excel, the first area is selected. The native tint shows up to 24 visible areas at once. [Excel’s RangeAreas reference](https://learn.microsoft.com/en-us/javascript/api/excel/excel.rangeareas) · [Desktop-only APIs](https://learn.microsoft.com/en-us/javascript/api/requirement-sets/excel/excel-api-desktop-1-1-requirement-set)
+
+**Ribbon shortcuts on Mac** are separate from Formula Trace. Under **Excel → Preferences → Accessibility → KeyTips**, select **Option**. Tap and release Option, then follow the displayed letters. [Microsoft’s KeyTips instructions](https://support.microsoft.com/en-gb/accessibility/windows/use-the-keyboard-to-work-with-the-ribbon)
 
 ## Run on Windows
 
@@ -41,9 +65,10 @@ Close the earlier launcher and its sample workbook before starting this build. U
 | Select **Summary!B2**, press **Ctrl+Q**, then arrow down through the tree. | DSCR is 1.50x. The references to Cash Flow!B4 and Debt!B4 show 150 and 100. Previewing a reference selects it on the worksheet while the summary formula stays in the pane. |
 | With Debt!B4 selected, press **Right**, **Down**, then **Left**. | Right opens the debt-service inputs, Down previews interest expense, and Left returns to the DSCR list at Debt!B4. |
 | Select **Summary!B2** in the grid and press **Ctrl+Shift+Q**, then **Down** twice. | The two dependent formulas are on Cash Flow!B7 and Debt!B7. Each step activates the corresponding sheet and selects B7. Excel supplies the dependent order. |
-| Select **Map example!B6**, press **Ctrl+Q**, and enable **Include formula components**. | IF has condition, true, and false branches. Left and right collapse and expand branches. Home selects the root. Esc returns to the explored cell and closes. Enter closes at the highlighted reference. |
+| Select **Map example!B6**, press **Ctrl+Q** and enable **Formula tree**. | IF has condition, true and false branches. Left and Right collapse and expand branches. Home selects the current root. Esc returns to the initial selection and closes. Enter closes at the previewed reference. |
+| On **Summary!B2**, press **Ctrl+Q**, Down, Down, Right, Down and Esc. | The pane closes and Excel returns to **Summary!B2**. A second trace starts at the original cell. |
 
-The on-sheet highlight is Excel’s native range selection. Each preview activates the referenced worksheet and selects the full address. On supported desktop builds the explorer also asks Excel to scroll its first cell into view, then requests focus for the current pane row. Reference navigation does not write fills or add formatting rules. The explored formula stays above the selected reference’s formula. Hidden or protected cells that Excel cannot select are identified in the status line.
+Each preview activates its worksheet and selects the cell or block. Desktop builds can scroll an offscreen reference into view. Hidden or protected cells that Excel cannot select are identified in the status line. Keep focus in the explorer for Escape and the arrow keys. When focus is in the grid, Excel owns those keystrokes.
 
 The map uses a snapshot of the active sheet. Toggle off and on to refresh after edits. The rules are saved with the workbook when you save a mapped sheet. Colors and enabled categories are editable in **Map colors** and take effect on the next application. Formula categories compare relative R1C1 formulas to the formula immediately above and to the left. Unique formulas can be marked as cross-sheet, external, or literal-only. The map preserves the cell’s base fill and removes its own conditional-format rules on the second toggle.
 
@@ -57,4 +82,4 @@ The included workbook has synthetic formulas and cached results. To regenerate i
 
 The bundled certificate helper uses node-forge under its bundled license. The Windows sample uses workbook sideload metadata from Microsoft’s Office Add-in Scripts templates. Its license is in the third-party directory.
 
-The portable Windows launcher has been opened in desktop Excel. Automated tests cover reference traversal, formula maps and Mac launcher setup. The Mac launcher test simulates Keychain consent and Excel launch and verifies the actual local HTTPS response and catalog files. Interactive Excel for Mac behavior, including focus after a sheet switch, still requires a desktop acceptance run.
+Desktop tests in Excel for Mac 16.115.3 confirmed that Control+Q and Control+Shift+Q open the two trace directions and that arrow keys can follow references between sheets. See [TESTING.md](TESTING.md) for the tested cases, limitations and reproduction steps. The Windows launcher has also been opened in desktop Excel.

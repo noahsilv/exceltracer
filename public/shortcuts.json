@@ -3,22 +3,22 @@
     {
       "id": "TraceInputs",
       "type": "ExecuteFunction",
-      "name": "${resource.TraceInputsName}"
+      "name": "Precedents"
     },
     {
       "id": "TraceUsers",
       "type": "ExecuteFunction",
-      "name": "${resource.TraceUsersName}"
+      "name": "Dependents"
     },
     {
       "id": "ToggleMap",
       "type": "ExecuteFunction",
-      "name": "${resource.ToggleMapName}"
+      "name": "FormulaMap"
     },
     {
       "id": "ReturnCell",
       "type": "ExecuteFunction",
-      "name": "${resource.ReturnCellName}"
+      "name": "ReturnToSource"
     }
   ],
   "shortcuts": [
@@ -50,21 +50,5 @@
         "mac": "Ctrl+Alt+B"
       }
     }
-  ],
-  "resources": {
-    "default": {
-      "TraceInputsName": {
-        "value": "Formula Trace \u2014 Explore precedents"
-      },
-      "TraceUsersName": {
-        "value": "Formula Trace \u2014 Explore dependents"
-      },
-      "ToggleMapName": {
-        "value": "Formula Trace \u2014 Toggle formula map"
-      },
-      "ReturnCellName": {
-        "value": "Formula Trace \u2014 Return to explored cell"
-      }
-    }
-  }
+  ]
 }

@@ -7,4 +7,4 @@ if ! command -v node >/dev/null || ! node -e 'process.exit(Number(process.versio
   echo 'Formula Trace needs Node.js 22 or newer. If using a version manager, activate it in Terminal and run this launcher there.' >&2
   exit 1
 fi
-exec node scripts/mac.mjs
+exec node scripts/mac.mjs "$@"
