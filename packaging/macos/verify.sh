@@ -8,6 +8,17 @@ pkg="$PWD/dist/$product"
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/formula-trace-check.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 (cd dist && shasum --check "$product.sha256")
+archive="$PWD/dist/Formula-Trace-$version-mac-share.zip"
+/usr/bin/unzip -tqq "$archive"
+printf '%s\n' 'Start Here.txt' "$product" "$product.sha256" > "$scratch/expected"
+/usr/bin/unzip -Z1 "$archive" | cmp "$scratch/expected" -
+sed "s/@VERSION@/$version/g" packaging/macos/StartHere.txt > "$scratch/guide"
+/usr/bin/unzip -p "$archive" 'Start Here.txt' | cmp "$scratch/guide" -
+/usr/bin/unzip -p "$archive" "$product" | cmp "$pkg" -
+/usr/bin/unzip -p "$archive" "$product.sha256" | cmp "$pkg.sha256" -
+grep -Fq "Formula Trace $version<" public/index.html
+grep -Fq "Formula Trace $version<" public/help.html
+echo "Verified the sharing ZIP, setup guide, checksum and pane version."
 installer -dominfo -pkg "$pkg" > "$scratch/domains"
 cat "$scratch/domains"
 grep -q 'CurrentUserHomeDirectory' "$scratch/domains"

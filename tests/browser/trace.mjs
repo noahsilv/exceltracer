@@ -454,12 +454,46 @@ try {
   await page.evaluate(()=>commands.TraceUsers());
   await step('ArrowDown','Cash Flow!B7');
   await page.evaluate(()=>{loseFocus();manualSelection('Debt!B3');});
+  await page.waitForFunction(()=>document.querySelector('#step').textContent.includes('Grid selection') &&
+    document.activeElement?.matches('#rows tr[aria-current=true]'),undefined,{timeout:2500});
+  assert.equal(await page.evaluate(()=>window.focusRequests),2);
+  assert.equal(await page.evaluate(()=>window.active),'Debt!B3');
+  await page.keyboard.press('Escape');
+  await closedAt('Summary!B2');
+  // Clicking again after the original preview has been cleared must not
+  // replace the opening cell, even for a constant with no precedents.
+  await page.evaluate(()=>{manualSelection('Debt!B2');return commands.TraceInputs();});
+  assert.deepEqual(await locations(),['Debt!B2']);
+  for (const address of ['Debt!B3','Cash Flow!B2']) {
+    const before=await page.evaluate(()=>window.focusRequests);
+    await page.evaluate(address=>{loseFocus();manualSelection(address);},address);
+    await page.waitForFunction(previous=>window.focusRequests>previous &&
+      document.querySelector('#step').textContent.includes('Grid selection'),before,{timeout:2500});
+    assert.equal(await page.evaluate(()=>window.active),address);
+    assert.equal(await page.locator('#tint').getAttribute('data-mode'),'off');
+  }
+  await page.keyboard.press('Escape');
+  await closedAt('Debt!B2');
+  await page.evaluate(()=>manualSelection('Summary!B2'));
+  await page.evaluate(()=>commands.TraceInputs());
+  await step('ArrowDown','Cash Flow!B4');
+  await page.evaluate(()=>{loseFocus();manualSelection('Debt!B2');});
+  await page.waitForFunction(()=>document.querySelector('#step').textContent.includes('Grid selection'));
+  await page.keyboard.press('Enter');
+  await closedAt('Debt!B2');
+  await page.evaluate(()=>commands.ReturnCell());
+  assert.equal(await page.evaluate(()=>window.active),'Summary!B2');
+  // If the host won't give focus back, retain the registered grid command.
+  await page.evaluate(()=>commands.TraceUsers());
+  await page.evaluate(()=>{
+    window.oldFocus=window.focus;window.focus=()=>{};
+    loseFocus();manualSelection('Debt!B3');
+  });
   await page.waitForFunction(()=>document.querySelector('#tint').dataset.mode==='grid',undefined,{timeout:2500});
-  assert.equal(await page.evaluate(()=>window.focusRequests),1);
   assert.equal(await page.evaluate(()=>window.active),'Debt!B3');
   await page.evaluate(()=>commands.ReturnCell());
   await closedAt('Summary!B2');
-  await page.evaluate(()=>window.focus());
+  await page.evaluate(()=>{window.focus=window.oldFocus;window.focus();});
 
   // Mac WebKit can retain activeElement even when focus() on the current
   // element and window cannot make it the native first responder.

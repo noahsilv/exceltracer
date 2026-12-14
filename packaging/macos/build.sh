@@ -79,6 +79,9 @@ pkgbuild --root "$work/root" --install-location /Applications \
 productbuild --distribution "$work/Distribution.xml" --package-path "$work" \
   --resources "$work/Installer" "$work/$product"
 (cd "$work" && shasum -a 256 "$product" > "$product.sha256")
-mv "$work/$product" "$work/$product.sha256" dist/
-echo "Built dist/$product"
+archive="Formula-Trace-$version-mac-share.zip"
+sed "s/@VERSION@/$version/g" "$sourceDir/StartHere.txt" > "$work/Start Here.txt"
+(cd "$work" && /usr/bin/zip -q -0 -X "$archive" "Start Here.txt" "$product" "$product.sha256")
+mv "$work/$product" "$work/$product.sha256" "$work/$archive" dist/
+echo "Built dist/$product and dist/$archive"
 echo "Unsigned preview. Run npm run test:pkg before sharing."

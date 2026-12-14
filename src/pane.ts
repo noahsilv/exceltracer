@@ -16,6 +16,7 @@ let flat: VisibleRow[] = [];
 let closedRoot: CellRef | undefined;
 let openedAt: CellRef | undefined;
 let previewed: CellRef | undefined;
+let manualGridSelection=false;
 let highlighted: (Highlight & {branch:Branch}) | undefined;
 let closing = false;
 // Office can start the shared runtime in the background before showing a pane.
@@ -36,7 +37,10 @@ const selectedEntry = () => flat.find(item=>item.row===selected);
 const currentBranch = () => selectedEntry()?.branch;
 function focusRow(row: HTMLTableRowElement,revealChildren=false) {
   if (closing) return;
-  if (!document.hasFocus()) window.focus();
+  if (!document.hasFocus()) {
+    if (document.activeElement===row) row.blur();
+    window.focus();
+  }
   row.focus({preventScroll:true});
   // Keep the formula visible on short panes. Scroll only the results table.
   const scroll = byId('scroll');
@@ -167,6 +171,7 @@ async function render(focus:boolean,revealChildren=false) {
 }
 async function setTrace(focus=true,prior?:View) {
   if (!nav.current) return;
+  manualGridSelection=false;
   highlighted=undefined;
   outline=prior?.outline || new TraceOutline(nav.current,nav.mode);
   tree=outline.root;
@@ -174,6 +179,7 @@ async function setTrace(focus=true,prior?:View) {
   selected=prior?.selected || tree;
   await render(focus);
   showTraceCount();
+  if (focus && paneShown && !document.hasFocus()) lostFocus();
 }
 function showTraceCount() {
   const refs=currentBranch()?.references || [];
@@ -237,18 +243,24 @@ async function leaveGroup(next?:CellRef,previous=previewed) {
     await selectReference(group,true);
   }
 }
-// Moving with the mouse or changing sheets should never drag the user back.
+function manualSelection() {
+  manualGridSelection=true;
+  tint?.clear();
+  highlighted=undefined;
+  previewed=undefined;
+  showTraceCount();
+  describeStep();
+  drawFormula();
+  byId('target-formula').textContent='';
+  byId('step').textContent='Grid selection · Esc returns · Enter keeps';
+}
+// Keep a deliberate mouse selection in place until Esc or another command.
 async function selectionChanged() {
   const group=highlighted;
   if (!group || closing) return;
   void queue(async()=>{
     if (group!==highlighted || await stillSelected(group)) return;
-    tint?.clear();
-    highlighted=undefined;
-    previewed=undefined;
-    showTraceCount();
-    describeStep();
-    drawFormula();
+    manualSelection();
   });
 }
 
@@ -263,6 +275,7 @@ async function toggleHighlight() {
   if (!group) return;
   tint?.clear();
   await selectReference(group);
+  manualGridSelection=false;
   highlighted={...group,branch};
   previewed=group;
   byId('status').textContent='H clears the highlight. Esc returns to the source and closes.';
@@ -272,6 +285,7 @@ async function toggleHighlight() {
 async function preview(row:TreeRow) {
   const index=flat.findIndex(item=>item.row===row);
   if (index<0) return;
+  manualGridSelection=false;
   const {branch}=flat[index];
   tint?.clear();
   byId('target-formula').textContent='';
@@ -372,7 +386,7 @@ function shortcutKey(mode:Shortcut,route:'office'|'pane') {
   }
   lastKey=paneShown || mode==='map' ? {mode,route,at} : undefined;
   if (mode==='map') return queue(mapSheet);
-  return queue(()=>route==='office' ? shortcut(mode) : drill(selected,mode));
+  return queue(()=>route==='office' || manualGridSelection ? shortcut(mode) : drill(selected,mode));
 }
 async function fromSheet(mode:Mode) {
   if (highlighted && selected && await stillSelected(highlighted)) await preview(selected);
@@ -406,6 +420,7 @@ async function back() {
 }
 async function close(restore:boolean, hostClosed=false) {
   focusTicket++;
+  manualGridSelection=false;
   tint?.clear();
   paneShown=false;
   lastKey=undefined;
@@ -451,9 +466,9 @@ function dismiss(restore:boolean) {
   return queue(()=>close(restore)).finally(()=>{closing=false;});
 }
 
-// A Mac worksheet selection can take first-responder status away from the
-// WebView. Retry once for the same preview, leaving a new grid selection,
-// a hidden pane, and any intervening user interaction alone.
+// Excel can take native keyboard focus when selecting a worksheet cell.
+// Recover explorer focus once, without writing or reselecting a grid cell.
+// Enter keeps a manual selection. Escape returns to the opening selection.
 function lostFocus() {
   const ticket=++focusTicket;
   const source=openedAt, target=previewed;
@@ -463,22 +478,17 @@ function lostFocus() {
     !document.hidden && !document.hasFocus();
   window.setTimeout(async()=>{
     if (!active()) return;
-    let same=false;
-    if (target && previewed===target) {
-      try { same=await stillSelected(target); } catch { /* Excel is busy or editing. */ }
-    }
+    let same:boolean|undefined;
+    try { same=await stillSelected(target || source); } catch { /* Busy or in edit mode. */ }
     if (!active()) return;
     const row=byId('rows').querySelector<HTMLTableRowElement>('tr[aria-current=true]');
-    if (row && same && previewed===target && !waiting) {
-      // WebKit can keep the row as activeElement after native keyboard
-      // focus moves. A focus call on that same element alone is a no-op.
-      if (document.activeElement===row) row.blur();
+    if (row && same!==undefined && (previewed===target || manualGridSelection) && !waiting) {
+      if (!same || !target || manualGridSelection) manualSelection();
       focusRow(row);
       if (!active()) return;
       if (Office.context.platform===Office.PlatformType.Mac) {
         try { await Office.addin.showAsTaskpane(); } catch { /* Already visible. */ }
         if (!active()) return;
-        if (document.activeElement===row) row.blur();
         focusRow(row);
         if (!active()) return;
       }
@@ -488,7 +498,7 @@ function lostFocus() {
     indicator.title='Return to the source and close from the worksheet';
     const key=Office.context.platform===Office.PlatformType.Mac ? returnShortcut?.replace(/Alt/i,'⌥') : returnShortcut;
     indicator.textContent=key ? key+' closes' : 'Grid active';
-  },130);
+  },65);
 }
 async function mapSheet() {
   byId('status').textContent='Checking formula map…';
@@ -558,6 +568,7 @@ Office.onReady(async info=>{
   window.addEventListener('blur',lostFocus);
   window.addEventListener('focus',()=>{
     focusTicket++;
+    if (openedAt && !closing) paneShown=true;
     if (openedAt && !closing && document.activeElement?.closest('#rows')) tintSelection();
   });
   const host=window as Window & {connectTrace?:(fn:(mode:Mode)=>Promise<void>)=>void};

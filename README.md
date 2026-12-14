@@ -14,20 +14,20 @@ Select a cell in Excel and press **Control+Q** to see what feeds it or **Control
 | Home | Return to the top of the current list. |
 | Escape or **Close (Esc)** | Clear the preview, return to the opening selection and close the pane or floating explorer. |
 | Control+Option+B on Mac or Ctrl+Alt+B on Windows | Close and return to the source from the worksheet. After Enter, return to the source without reopening the pane. |
-| Enter | Close and keep the previewed destination. |
+| Enter | Close and keep the previewed destination or the cell you clicked in the worksheet. |
 | Control+Shift+M | Toggle the separate, workbook-saved Formula Map on the active sheet. |
 
 [Install on a Mac](#install-on-a-mac) · [Run on Windows](#run-on-windows) · [Review and test results](TESTING.md)
 
 ## Install on a Mac
 
-**Share the preview** — Send `Formula-Trace-0.2.0-macos-universal-unsigned.pkg` and the matching `.pkg.sha256` file together through an approved channel. The [build instructions](#build-the-mac-installer) produce both files in `dist/`. The GitHub source ZIP contains the project and portable launchers. It does not include the built installer.
+**Share the preview** — Send `Formula-Trace-0.2.1-mac-share.zip` through an approved channel. It contains `Start Here.txt`, the universal `.pkg` and its `.sha256` file. The [Mac build](#build-the-mac-installer) creates the archive in `dist/`. The GitHub source ZIP contains project files and portable launchers.
 
 **Requirements** — macOS 14 or later, Intel or Apple silicon, and Microsoft 365 desktop Excel with developer add-ins enabled. The installer includes a private Node.js runtime, a compiled highlight helper and a synthetic sample. Recipients need no Terminal, Node installation or Xcode.
 
 **Unsigned preview** — The package has no Apple Developer ID signature or notarization. Gatekeeper or a managed Mac may block installation. Respect those protections and use an approved deployment route. A checksum verifies that the download matches the published bytes. It cannot verify the publisher.
 
-1. Quit any older Formula Trace launcher. Save your work before restarting Excel. Double-click the `.pkg` and follow Installer. It installs only `~/Applications/Formula Trace.app` for your account. There are no install scripts or login items.
+1. Extract the sharing ZIP and quit any older Formula Trace launcher. Save your work before restarting Excel. Double-click the `.pkg` and follow Installer. It installs only `~/Applications/Formula Trace.app` for your account. There are no install scripts or login items.
 2. In Finder choose **Go → Home → Applications**. Open **Formula Trace** and click **Start Formula Trace**. If you already installed its Excel manifest, check **Start the server only** first. Start runs `https://localhost:3000`. Approve the **Formula Trace localhost** Keychain prompt only if permitted.
 3. If the app reports a protected folder and Formula Trace is missing, follow the [Finder instructions](#if-macos-protects-excels-folder). Restart Excel after adding the manifest.
 4. Choose **Open sample in Excel** to create a disposable copy. In Excel, choose **Home → Add-ins → Formula Trace**. Select **Summary!B2** and press **Control+Q**. Down visits Cash Flow!B4 and Debt!B4. Escape closes at Summary!B2. **Control+Shift+Q** traces dependents.
@@ -107,7 +107,11 @@ Close the earlier launcher and its sample workbook before starting this build. U
 | Select **Map example!B6**, press **Ctrl+Q** and enable **Formula tree**. | IF has condition, true and false branches. Left and Right collapse and expand branches. Home selects the current root. Esc returns to the initial selection and closes. Enter closes at the previewed reference. |
 | On **Summary!B2**, press **Ctrl+Q**, Down, Down, Right, Down and Esc. | The pane closes and Excel returns to **Summary!B2**. A second trace starts at the original cell. |
 
-Each preview activates its worksheet and selects the cell or block. Desktop builds can scroll an offscreen reference into view. Hidden or protected cells that Excel cannot select are identified in the status line. The explorer recovers keyboard focus if Excel leaves it on the cell being previewed. Escape in the explorer clears the colors, closes and returns to the original selection. Selecting a different cell manually gives the grid control. Use **Control+Option+B** on Mac or **Ctrl+Alt+B** on Windows to close and return from the grid. [Excel worksheet shortcuts need a modifier](https://learn.microsoft.com/en-us/office/dev/add-ins/design/keyboard-shortcuts#guidelines-for-custom-key-combinations). To restore a customized worksheet shortcut, clear its field under **Keyboard shortcuts** and save.
+Each preview activates its worksheet and selects the cell or block. Desktop builds can scroll an offscreen reference into view. The status line identifies any hidden or protected cells Excel cannot select.
+
+If you click another cell while tracing, Formula Trace clears the tint and leaves that selection in place while it brings the keyboard back to the explorer. **Escape** closes and returns to the opening selection. **Enter** closes and keeps the clicked cell. To keep working in the grid, close the explorer first.
+
+**If Escape doesn’t close the pane**, check the version under **Keyboard shortcuts**. For 0.2.1, reload the add-in from its menu or save your work and restart Excel if an older version is open. Check whether a ribbon shortcut utility is using Escape. If Excel keeps keyboard focus, finish editing the cell and press **Control+Option+B** on Mac or **Ctrl+Alt+B** on Windows to close and return. [Excel worksheet shortcuts need a modifier](https://learn.microsoft.com/en-us/office/dev/add-ins/design/keyboard-shortcuts#guidelines-for-custom-key-combinations). To restore a customized shortcut, clear its field under **Keyboard shortcuts** and save.
 
 The map uses a snapshot of the active sheet. Toggle off and on to refresh after edits. The rules are saved with the workbook when you save a mapped sheet. Colors and enabled categories are editable in **Map colors** and take effect on the next application. Formula categories compare relative R1C1 formulas to the formula immediately above and to the left. Unique formulas can be marked as cross-sheet, external, or literal-only. The map preserves the cell’s base fill and removes its own conditional-format rules on the second toggle.
 
@@ -121,7 +125,7 @@ For development, run `npm ci`. Run `npm run build:portable` to rebuild the compi
 
 On a Mac with the macOS SDK and Apple’s Command Line Tools, run `npm ci`, `npm run package:mac` and `npm run test:pkg`. The build checks the pinned official Node.js installer’s SHA-256 and Developer ID, extracts its universal runtime and license, and assembles an explicit list of project files. It verifies the synthetic workbook before including it. The app and tint helper have ad hoc signatures for local integrity checks. The `.pkg` itself is unsigned.
 
-The installer and its checksum are in `dist/`. To check a download, put both files in one folder and run `shasum -a 256 -c Formula-Trace-0.2.0-macos-universal-unsigned.pkg.sha256` from that folder. Separate builds may have different checksums. Always use the checksum distributed alongside your copy.
+The sharing ZIP, installer and checksum are in `dist/`. To check a download, put both files in one folder and run `shasum -a 256 -c Formula-Trace-0.2.1-macos-universal-unsigned.pkg.sha256` from that folder. Separate builds may have different checksums. Always use the checksum distributed alongside your copy.
 
 The included workbook has synthetic formulas and cached results. To regenerate it, install Python's XlsxWriter and run `python scripts/make_fixture.py` after `npm ci`. Development sideload metadata in the workbook points to this manifest.
 

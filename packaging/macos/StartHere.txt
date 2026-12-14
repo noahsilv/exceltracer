@@ -1,0 +1,41 @@
+FORMULA TRACE FOR EXCEL
+Mac preview @VERSION@
+
+Requires macOS 14 or later and Microsoft 365 desktop Excel with add-ins enabled.
+The installer includes a private Node.js runtime and the Mac highlight helper.
+You do not need Xcode, Terminal or a separate Node installation.
+
+Before you install
+
+This is an unsigned preview. It has no Apple Developer ID signature or
+notarization. If your Mac or organization blocks installation, stop and
+consult IT. Follow your organization's policies for Excel add-ins and local
+certificates. The checksum detects file changes and cannot verify a publisher.
+
+1. Extract this ZIP. Quit any older Formula Trace launcher. Save your work
+   before restarting Excel.
+2. Double-click the .pkg. Installer places Formula Trace inside the
+   Applications folder of your home directory for your account.
+3. In Finder, choose Go > Home > Applications. Open Formula Trace, then
+   click Start Formula Trace. If the manifest is already installed, select
+   server-only mode first. Approve the Formula Trace localhost certificate
+   only if permitted. The launcher serves https://localhost:3000.
+4. If Excel's add-in folder is protected, use Copy Excel folder path in
+   the app. In Finder press Shift+Command+G and paste that path. Use Show
+   manifest to copy manifest.xml into that folder. Keep one Formula Trace
+   copy. Leave other add-ins alone. Restart Excel after a new installation.
+5. Click Open sample in Excel. Choose Home > Add-ins > Formula Trace.
+   Select Summary!B2. Control+Q opens precedents. Control+Shift+Q opens
+   dependents. Command+Q quits Excel. Use the arrow keys to follow links.
+6. Escape closes the explorer and returns to the opening cell. Enter
+   keeps a previewed cell or one you clicked instead. If the worksheet
+   keeps focus, finish editing and press Control+Option+B to close and
+   return. H selects a group of references on the current sheet.
+   Tracing preserves cell formatting. The separate Map command adds
+   conditional formatting that can be saved in the workbook.
+7. Keep Formula Trace running while tracing. Click Stop or quit the launcher
+   when finished to remove the session certificate.
+
+Setup, removal and test results
+https://github.com/noahsilv/exceltracer/blob/main/README.md
+https://github.com/noahsilv/exceltracer/blob/main/TESTING.md
