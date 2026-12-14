@@ -18,19 +18,38 @@ function fingerprint(pem) {
   return cert.fingerprint256.replaceAll(':', '');
 }
 
-async function installManifest(catalog) {
+export async function installManifest(catalog) {
   const manifest = await readFile(join(project, 'manifest.xml'), 'utf8');
-  const id = /<Id>([0-9a-f-]{36})<\/Id>/i.exec(manifest)?.[1];
+  const identifier = xml=>/<Id>\s*([0-9a-f-]{36})\s*<\/Id>/i.exec(xml)?.[1].toLowerCase();
+  const id = identifier(manifest);
   if (!id) throw Error('Missing Formula Trace manifest ID.');
   await mkdir(catalog, {recursive:true});
   const installed = join(catalog, id + '.manifest.xml');
-  await writeFile(installed + '.new', manifest);
-  await rename(installed + '.new', installed);
+  async function existing(file) {
+    try { return await readFile(file,'utf8'); }
+    catch (error) { if (error.code!=='ENOENT') throw error; }
+  }
+  // A Finder sideload normally keeps the original filename. Never register
+  // a second copy of it or replace an unrelated file in Excel's catalog.
+  const finder = await existing(join(catalog,'manifest.xml'));
+  const current = await existing(installed);
+  if (finder && identifier(finder)===id) {
+    return finder===manifest && current===undefined ? 'ready' : 'review';
+  }
+  if (current===manifest) return 'ready';
+  if (current!==undefined && identifier(current)!==id) return 'review';
+  if (current===undefined) {
+    await writeFile(installed, manifest, {flag:'wx'});
+  } else {
+    await writeFile(installed + '.new', manifest, {flag:'wx'});
+    await rename(installed + '.new', installed);
+  }
+  return 'installed';
 }
 
 // Inject the native command boundary in tests. Key generation, HTTPS and sideload files are real.
 export async function startMac({ userHome = homedir(), port = 3000, run = execFileSync, serveOnly = false,
-    install = installManifest, overlay = createMacOverlay() } = {}) {
+    install = installManifest, overlay = createMacOverlay(), openSample = true } = {}) {
   const library = join(userHome, 'Library');
   const keychain = join(library, 'Keychains', 'login.keychain-db');
   const state = join(library, 'Application Support', 'Formula Trace');
@@ -67,17 +86,20 @@ export async function startMac({ userHome = homedir(), port = 3000, run = execFi
     console.log('Allow the macOS Keychain request for the Formula Trace localhost certificate.');
     attemptedTrust = true;
     security('add-trusted-cert', '-r', 'trustRoot', '-p', 'ssl', '-s', 'localhost', '-k', keychain, receipt);
+    let manifestStatus='skipped';
     if (!serveOnly) {
       try {
-        await install(catalog);
+        manifestStatus=await install(catalog);
+        if (manifestStatus==='review') console.warn('Check for an older or duplicate Formula Trace manifest in '+catalog);
       } catch (error) {
         if (!['EPERM','EACCES'].includes(error.code)) throw error;
+        manifestStatus='manual';
         // Respect macOS container protection. A Finder sideload may already be in place.
         console.warn('Excel’s add-in folder is protected. The server is running. If needed, copy manifest.xml with Finder to '+catalog);
       }
-      run('/usr/bin/open', ['-a', 'Microsoft Excel', join(project, 'examples/Debt-Model-Mac.xlsx')]);
+      if (openSample) run('/usr/bin/open', ['-a', 'Microsoft Excel', join(project, 'examples/Debt-Model-Mac.xlsx')]);
     }
-    return {server, cleanup};
+    return {server, cleanup, manifestStatus};
   } catch (error) {
     server.close();
     try { cleanup(); } catch (failure) { console.error('Certificate cleanup:', failure.message); }

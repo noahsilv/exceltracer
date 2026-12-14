@@ -21,11 +21,6 @@ function coords(a: string) {
   if (!m) return;
   return [Array.from(m[1]).reduce((n,c)=>n*26+c.charCodeAt(0)-64,0), Number(m[2])];
 }
-function contains(rect: string, cell: string) {
-  const [a,b=a] = rect.split(':');
-  const p=coords(a), q=coords(b), t=coords(cell);
-  return !!(p && q && t && p.every((v,i)=>t[i]>=v && t[i]<=q[i]));
-}
 
 function cellName(col:number,row:number) {
   let letters='';
@@ -37,8 +32,8 @@ function cellName(col:number,row:number) {
   return letters+row;
 }
 function bounds(address:string):Box|undefined {
-  const [a,b]=plain(address).split(':');
-  if (!a || !b) return;
+  const [a,b=a,...extra]=plain(address).split(':');
+  if (!a || !b || extra.length || (!address.includes(':') && !coords(a))) return;
   const columns=/^[A-Z]+$/.test(a) && /^[A-Z]+$/.test(b);
   const rows=/^\d+$/.test(a) && /^\d+$/.test(b);
   const start=coords(columns?a+'1':rows?'A'+a:a);
@@ -49,6 +44,28 @@ function bounds(address:string):Box|undefined {
   if (box.left>=1 && box.top>=1 && box.right<=16384 && box.bottom<=1048576) return box;
 }
 const size=(box:Box)=>(box.right-box.left+1)*(box.bottom-box.top+1);
+const encloses=(outer:Box,inner:Box)=>outer.left<=inner.left && outer.top<=inner.top &&
+  outer.right>=inner.right && outer.bottom>=inner.bottom;
+
+// Excel can merge adjacent references. Check the union of the parsed pieces
+// at row boundaries, without enumerating cells or counting overlaps twice.
+function covers(area:Box,parts:Box[]) {
+  if (parts.reduce((n,part)=>n+size(part),0)<size(area)) return false;
+  const ordered=parts.slice().sort((a,b)=>a.left-b.left);
+  const cuts=new Set([area.top,...parts.flatMap(p=>[p.top,p.bottom+1])]);
+  for (const y of cuts) {
+    if (y>area.bottom) continue;
+    let next=area.left;
+    for (const part of ordered) {
+      if (y<part.top || y>part.bottom) continue;
+      if (part.left>next) return false;
+      next=Math.max(next,part.right+1);
+      if (next>area.right) break;
+    }
+    if (next<=area.right) return false;
+  }
+  return true;
+}
 const label=(box:Box)=>cellName(box.left,box.top)+':'+cellName(box.right,box.bottom);
 const sheetOf=(row:TreeRow)=>row.location!.slice(0,row.location!.lastIndexOf('!'));
 
@@ -116,7 +133,8 @@ function byWorksheet(rows:TreeRow[]) {
 }
 export function traceTree(trace: Trace, mode: Mode): TreeRow {
   const used = new Set<number>();
-  const individual = new Map<number,Set<string>>();
+  const areas = trace.related.map(r=>bounds(r.label));
+  const coverage = new Map<number,Box[]>();
   function related(i:number):TreeRow {
     const r = trace.related[i];
     return {title:r.label, location:r.sheet+'!'+r.label, value:r.value || undefined,
@@ -129,33 +147,30 @@ export function traceTree(trace: Trace, mode: Mode): TreeRow {
     const bang=word.lastIndexOf('!');
     const sheet=bang < 0 ? trace.sheet : word.slice(0,bang).replace(/^'|'$/g,'').replace(/''/g,"'");
     const addr=plain(word.slice(bang+1));
-    const [start,end=start]=addr.split(':');
-    const i=trace.related.findIndex(r=>r.sheet.toUpperCase()===sheet.toUpperCase() &&
-      (plain(r.label)===addr || (contains(r.label,start) && contains(r.label,end))));
+    const box=bounds(addr);
+    const i=trace.related.findIndex((r,index)=>r.sheet.toUpperCase()===sheet.toUpperCase() &&
+      (plain(r.label)===addr || (box && areas[index] && encloses(areas[index],box))));
     if (i>=0) {
       const r=trace.related[i];
       if (plain(r.label)===addr) used.add(i);
-      else if (start===end) {
-        const members=individual.get(i) || new Set<string>();
-        members.add(addr);
-        individual.set(i,members);
+      else if (box) {
+        const parts=coverage.get(i) || [];
+        parts.push(box);
+        coverage.set(i,parts);
       }
       row.location=r.sheet+'!'+addr; row.ref={sheetId:r.sheetId,address:addr};
-      if (plain(r.label)===addr || (start===end && plain(r.address)===addr && !r.label.includes(':'))) row.value=r.value || undefined;
+      if (plain(r.label)===addr) row.value=r.value || undefined;
     } else if (/^(?:\d+(?:\.\d*)?(?:E[+-]?\d+)?|TRUE|FALSE|"(?:[^"]|"")*")$/i.test(word)) row.value=word;
     return row;
   }
   const root:TreeRow={title:trace.address, location:trace.sheet+'!'+trace.address, value:trace.value,
     ref:{sheetId:trace.sheetId,address:trace.address},children:[]};
   if (mode==='inputs' && trace.formula) root.children!.push(describe(expression(trace.formula)));
-  trace.related.forEach((area,i)=>{
+  areas.forEach((area,i)=>{
     if (used.has(i)) return;
     // If a name or a structured reference accounts for the rest of a merged area,
     // retain Excel's full block as a navigable result.
-    const [a,b=a]=plain(area.label).split(':');
-    const p=coords(a), q=coords(b);
-    const size=p && q ? (q[0]-p[0]+1)*(q[1]-p[1]+1) : undefined;
-    if (!individual.has(i) || individual.get(i)!.size!==size) root.children!.push(related(i));
+    if (!area || !covers(area,coverage.get(i) || [])) root.children!.push(related(i));
   });
   return root;
 }
@@ -217,14 +232,17 @@ export class TraceOutline {
     const references=referenceRows(parsed);
     const items=byWorksheet(references);
     const branch={root,trace,references,items,components:parsed.children || []};
-    for (const member of references) {
-      const box=bounds(member.ref!.address);
+    // The formula view retains every occurrence of a repeated range.
+    const prepare=(member:TreeRow)=>{
+      const box=member.ref && bounds(member.ref.address);
       if (box && size(box)>1) {
         groupRange(member,box);
         this.collapse(member);
       }
-    }
-    for (const item of items) if (item.group) this.collapse(item);
+      member.children?.forEach(prepare);
+    };
+    branch.components.forEach(prepare);
+    for (const item of items) if (item.group?.kind==='sheet') this.collapse(item);
     this.branches.set(root,branch);
     this.collapsed.delete(root);
     return branch;
@@ -275,6 +293,7 @@ export class TraceOutline {
       }
       branches.push(row);
       if (row.group?.kind!=='range') children?.forEach(visit);
+      else for (const child of children || []) if (this.loaded(child)) visit(child);
     };
     visit(this.root);
     return branches;

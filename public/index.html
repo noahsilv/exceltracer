@@ -1,6 +1,19 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Formula Trace</title><link rel="stylesheet" href="pane.css">
-<script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script><script type="module" src="build/pane.js"></script></head>
+<script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+<script>
+// Excel can send the first shortcut while the ES modules are still loading.
+// Associate those two commands as soon as Office is ready and retain the call.
+(() => {
+  const ready = new Promise(resolve => { window.connectTrace = resolve; });
+  Office.onReady(info => {
+    if (info.host !== Office.HostType.Excel) return;
+    Office.actions.associate('TraceInputs', () => ready.then(trace => trace('inputs')));
+    Office.actions.associate('TraceUsers', () => ready.then(trace => trace('dependents')));
+  });
+})();
+</script>
+<script type="module" src="build/pane.js"></script></head>
 <body><main><nav aria-label="Explorer commands"><button id="inputs" title="Ctrl+Q">Precedents</button><button id="dependents" title="Ctrl+Shift+Q">Dependents</button><button id="map" title="Ctrl+Shift+M">Map</button></nav>
 <div id="options"><label id="tree-option" title="Include formula components"><input id="expression-view" type="checkbox"> Formula tree</label>
 <button id="list" title="Open or close groups and previously explored branches" hidden></button>
@@ -13,5 +26,5 @@
 <footer><span id="tint" role="status"></span><button id="back" disabled>Back</button><button id="close" aria-keyshortcuts="Escape" title="Return to the original selection and close">Close (Esc)</button></footer>
 <p id="status" role="status">Connecting to Excel…</p>
 <details id="legend"><summary>Map colors</summary><p>Choose colors for the next map. Clear a category to keep its original fill.</p><div id="colors"></div></details>
-<details id="keys"><summary>Keyboard shortcuts</summary><p>Ctrl+Q traces precedents. Ctrl+Shift+Q traces dependents. Lists over ten links group by worksheet. Right expands a group, range or cell. Right again selects its first child. Left collapses a branch or moves to its parent. Up and Down visit the visible rows. Home returns to the top. On the top row, repeat the same shortcut or double-click to expand or collapse the list. Large ranges open in blocks. Double-click an individual cell to start a new list. H highlights direct references on the current sheet. H again clears the group. Esc closes and returns to the opening selection. Enter closes at the previewed cell. Ctrl+Backspace goes back in the pane. Ctrl+Alt+B returns from the sheet. Ctrl+Shift+M toggles the separate worksheet map.</p><form id="bindings" hidden></form></details>
+<details id="keys"><summary>Keyboard shortcuts</summary><p>Ctrl+Q traces precedents. Ctrl+Shift+Q traces dependents. Lists over ten links group by worksheet. Right expands a group, range or cell. Right again selects its first child. Left collapses a branch or moves to its parent. Up and Down visit the visible rows. Home returns to the top. On the top row, repeat the same shortcut or double-click to expand or collapse the list. Large ranges open in blocks. Double-click an individual cell to start a new list. H highlights direct references on the current sheet. H again clears the group. Esc closes and returns to the opening selection. Enter closes at the previewed cell. Ctrl+Backspace goes back in the pane. Ctrl+Alt+B closes and returns from the sheet (Control+Option+B on Mac). To reset a custom worksheet shortcut, clear it and save. Ctrl+Shift+M toggles the separate worksheet map.</p><form id="bindings" hidden></form></details>
 </main></body></html>

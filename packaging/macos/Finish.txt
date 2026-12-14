@@ -1,0 +1,9 @@
+Open Formula Trace
+
+1. In Finder, choose Go > Home > Applications. Open Formula Trace and click Start Formula Trace.
+
+2. Approve the Formula Trace localhost certificate only if permitted. Keep Formula Trace open. If Excel's add-in folder is protected, follow the Finder instructions in the app.
+
+3. Open the sample in Excel. Choose Home > Add-ins > Formula Trace. On Summary, select B2 and press Control+Q for precedents or Control+Shift+Q for dependents. Press Escape in the explorer to return.
+
+Stop the server or quit Formula Trace when finished. The app removes its session certificate on a normal stop.

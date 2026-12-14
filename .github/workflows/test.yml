@@ -13,6 +13,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -26,4 +28,6 @@ jobs:
       - run: npm test
       - run: npx playwright install webkit
       - run: npm run test:browser
+      - run: npm run package:mac
+      - run: npm run test:pkg
       - run: git diff --exit-code -- public/build portable

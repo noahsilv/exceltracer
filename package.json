@@ -1,6 +1,6 @@
 {
   "name": "formula-trace",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -15,16 +15,27 @@
     "start": "office-addin-debugging start manifest.xml desktop --app excel --no-debug --no-live-reload --dev-server-port 3000 --document examples/Debt-Model.xlsx",
     "stop": "office-addin-debugging stop manifest.xml",
     "build:portable": "npm run build && node scripts/build-portable.mjs",
-    "test:browser": "node tests/browser/trace.mjs"
+    "test:browser": "node tests/browser/trace.mjs",
+    "package:mac": "npm run build:portable && bash packaging/macos/build.sh",
+    "test:pkg": "bash packaging/macos/verify.sh"
   },
   "devDependencies": {
     "@types/office-js": "^1.0.618",
-    "esbuild": "^0.27.7",
+    "esbuild": "^0.28.2",
     "node-forge": "^1.4.4",
     "office-addin-debugging": "^7.0.1",
     "office-addin-dev-certs": "^3.0.1",
     "office-addin-manifest": "^3.0.1",
     "playwright": "1.65.1",
     "typescript": "^5.9.3"
+  },
+  "overrides": {
+    "@microsoft/m365agentstoolkit-cli": {
+      "@azure/msal-node": "7.2.3"
+    },
+    "@microsoft/teamsfx-core": {
+      "glob": "14.0.6",
+      "tar": "8.1.8"
+    }
   }
 }

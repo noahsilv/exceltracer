@@ -22,6 +22,28 @@ try {
   const errors = [];
   page.on('pageerror', e=>errors.push(e.message));
   const host = await readFile(new URL('./office-double.js', import.meta.url),'utf8');
+  // Hold the pane module while the host dispatches the first shortcut. The
+  // request must survive startup and open the right list exactly once.
+  for (const [id,last] of [['TraceInputs','Debt!B4'],['TraceUsers','Debt!B7']]) {
+    const fresh=await browser.newPage({ignoreHTTPSErrors:true});
+    const {promise,resolve}=Promise.withResolvers();
+    try {
+      await fresh.route('https://appsforoffice.microsoft.com/**',route=>route.fulfill({
+        contentType:'text/javascript',body:host+'\nwindow.visible=false;window.showCount=0;'+
+          'Office.addin.showAsTaskpane=async()=>{window.showCount++;hostVisibility(true);};'
+      }));
+      await fresh.route('**/build/pane.js',async route=>{await promise;await route.continue();});
+      await fresh.goto('https://localhost:'+server.address().port,{waitUntil:'commit'});
+      await fresh.waitForFunction(id=>!!window.commands?.[id],id,{timeout:3500});
+      await fresh.evaluate(id=>{window.firstAction=commands[id]();},id);
+      resolve();
+      await fresh.evaluate(()=>firstAction);
+      assert.equal(await fresh.evaluate(()=>window.showCount),1);
+      assert.equal(await fresh.locator('#rows tr').last().locator('td').last().textContent(),last);
+      await fresh.keyboard.press('Escape');
+      await fresh.waitForFunction(()=>!window.visible && window.active==='Summary!B2');
+    } finally { resolve();await fresh.close(); }
+  }
   await page.route('https://appsforoffice.microsoft.com/**', route=>route.fulfill({contentType:'text/javascript',body:host}));
   await page.goto('https://localhost:'+server.address().port);
   await page.waitForFunction(()=>window.commands?.TraceInputs && document.querySelectorAll('#rows tr').length===3);
@@ -181,6 +203,16 @@ try {
   await page.locator('#keys summary').click();
   await page.locator('input[name=TraceUsers]').focus();
   assert.equal(await page.locator('input[name=TraceUsers]').inputValue(),'Ctrl+Shift+Q');
+  const binding=page.locator('input[name=TraceUsers]');
+  await binding.fill('Ctrl+Shift+P');
+  await page.locator('#bindings button').click();
+  await page.waitForFunction(()=>window.lastUpdate?.TraceUsers==='Ctrl+Shift+P');
+  assert.deepEqual(await page.evaluate(()=>window.lastUpdate),{TraceUsers:'Ctrl+Shift+P'});
+  await binding.fill('');
+  await page.locator('#bindings button').click();
+  await page.waitForFunction(()=>document.querySelector('input[name=TraceUsers]').value==='Ctrl+Shift+Q');
+  assert.deepEqual(await page.evaluate(()=>window.lastUpdate),{TraceUsers:null});
+  await binding.focus();
   await page.keyboard.press('Escape');
   await closedAt('Summary!B2');
 
@@ -397,6 +429,127 @@ try {
   await page.keyboard.press('Escape');
   await closedAt('Summary!B2');
   assert.equal(await page.evaluate(()=>window.formatAccesses),0);
+  // Mac Excel sometimes moves first-responder status from the WebView to
+  // its own grid after selecting a reference. Exercise both outcomes.
+  await page.evaluate(()=>{
+    window.focusRequests=0;
+    window.gridHasFocus=false;
+    document.hasFocus=()=>!window.gridHasFocus;
+    window.focus=()=>{
+      window.focusRequests++;
+      window.gridHasFocus=false;
+      window.dispatchEvent(new Event('focus'));
+    };
+    window.loseFocus=()=>{
+      window.gridHasFocus=true;
+      window.dispatchEvent(new Event('blur'));
+    };
+  });
+  await page.evaluate(()=>commands.TraceInputs());
+  await step('ArrowDown','Cash Flow!B4');
+  await page.evaluate(()=>loseFocus());
+  await page.waitForFunction(()=>window.focusRequests===1,undefined,{timeout:2500});
+  await page.keyboard.press('Escape');
+  await closedAt('Summary!B2');
+  await page.evaluate(()=>commands.TraceUsers());
+  await step('ArrowDown','Cash Flow!B7');
+  await page.evaluate(()=>{loseFocus();manualSelection('Debt!B3');});
+  await page.waitForFunction(()=>document.querySelector('#tint').dataset.mode==='grid',undefined,{timeout:2500});
+  assert.equal(await page.evaluate(()=>window.focusRequests),1);
+  assert.equal(await page.evaluate(()=>window.active),'Debt!B3');
+  await page.evaluate(()=>commands.ReturnCell());
+  await closedAt('Summary!B2');
+  await page.evaluate(()=>window.focus());
+
+  // Mac WebKit can retain activeElement even when focus() on the current
+  // element and window cannot make it the native first responder.
+  await page.evaluate(()=>commands.TraceUsers());
+  await step('ArrowDown','Cash Flow!B7');
+  const recovered=await page.evaluate(async()=>{
+    const show=Office.addin.showAsTaskpane, focus=window.focus;
+    window.focus=()=>{};
+    try {
+      return await new Promise(resolve=>{
+        const timer=setTimeout(()=>resolve(false),2500);
+        Office.addin.showAsTaskpane=async()=>{
+          await show();
+          focus();
+          clearTimeout(timer);
+          resolve(true);
+        };
+        loseFocus();
+      });
+    } finally { window.focus=focus;Office.addin.showAsTaskpane=show; }
+  });
+  assert.equal(recovered,true);
+  await page.keyboard.press('Escape');
+  await closedAt('Summary!B2');
+
+  // A key release can be the only event the pane sees when switching to
+  // a sheet. Older embedded views also emit Esc or identify it by code.
+  for (const [type,key,code] of [['keyup','Escape','Escape'],['keydown','Esc',''],['keydown','Unidentified','Escape']]) {
+    await page.evaluate(()=>commands.TraceInputs());
+    await step('ArrowDown','Cash Flow!B4');
+    await page.evaluate(([type,key,code])=>{
+      document.activeElement.dispatchEvent(new KeyboardEvent(type,{key,code,bubbles:true,cancelable:true}));
+    },[type,key,code]);
+    await closedAt('Summary!B2');
+  }
+  // Escape may follow a queued worksheet change before the next focus call.
+  await page.evaluate(()=>commands.TraceInputs());
+  await page.evaluate(()=>{
+    for (const key of ['ArrowDown','ArrowRight','ArrowDown','Escape','Escape']) {
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+    }
+  });
+  await closedAt('Summary!B2');
+  // A rejected hide should clear the tint and leave a working retry.
+  await page.evaluate(()=>commands.TraceInputs());
+  await step('ArrowDown','Cash Flow!B4');
+  await page.evaluate(()=>{
+    const hide=Office.addin.hide;
+    Office.addin.hide=async()=>{Office.addin.hide=hide;throw Error('Temporary host failure');};
+  });
+  await page.keyboard.down('Escape');
+  await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('could not close'));
+  assert.equal(await page.evaluate(()=>window.visible),true);
+  assert.equal(await page.locator('#tint').getAttribute('data-mode'),'off');
+  await page.keyboard.up('Escape');
+  await closedAt('Summary!B2');
+  // A genuinely unavailable source must not prevent the pane from hiding.
+  await page.evaluate(()=>commands.TraceInputs());
+  await step('ArrowDown','Cash Flow!B4');
+  await page.evaluate(()=>window.rejectCell='Summary!B2');
+  await page.keyboard.press('Escape');
+  await closedAt('Cash Flow!B4');
+  await page.evaluate(()=>{window.rejectCell='';manualSelection('Summary!B2');});
+  // A late blur callback must not reopen a pane after the host X.
+  await page.evaluate(()=>commands.TraceInputs());
+  await step('ArrowDown','Cash Flow!B4');
+  await page.evaluate(()=>{loseFocus();hostVisibility(false);});
+  await closedAt('Summary!B2');
+  await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(()=>window.visible),false);
+  await page.evaluate(()=>window.focus());
+  // Map is a workbook edit. A key delivered through both routes must run
+  // exactly once, even on the first keypress in a freshly opened pane.
+  await page.evaluate(()=>commands.TraceInputs());
+  for (const officeFirst of [true,false]) {
+    await page.evaluate(async first=>{
+      const key=()=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{
+        key:'M',ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true
+      }));
+      if (!first) key();
+      const done=commands.ToggleMap();
+      if (first) key();
+      await done;
+      // Wait for all work queued by this keypress before checking the count.
+      await commands.TraceInputs();
+    },officeFirst);
+    assert.equal(await page.evaluate(()=>window.mapChecks),officeFirst ? 1 : 2);
+  }
+  await page.keyboard.press('Escape');
+  await closedAt('Summary!B2');
   assert.deepEqual(errors,[]);
   console.log('Browser trace passed with simulated Office selection and real pane keyboard events.');
 } finally {

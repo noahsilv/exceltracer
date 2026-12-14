@@ -4,6 +4,24 @@ The synthetic workbook was tested in Microsoft Excel for Mac 16.115.3. After cho
 
 ## Evidence and release checks
 
+### 0.2.0 review
+
+The review covered the first-party parser, trace outline, selection and navigation code, keyboard and close handlers, overlay, Formula Map, both launchers, localhost server, certificate lifecycle, manifest, fixture generation, build scripts, installer and automated tests. The dependency check used npm advisory data. Third-party libraries did not receive a line-by-line security audit.
+
+| Finding | Fix and verification |
+| --- | --- |
+| Excel kept Escape after clicking the previewed cell | Reproduced on Cash Flow!B4 in Excel for Mac. Restoring keyboard focus to the row and asking Excel for the visible task pane when needed let Escape close at Summary!B2 after clicks on both Cash Flow!B4 and Debt!B7. |
+| A different manual grid selection should remain usable | Clicking Cash Flow!B2 while previewing B4 left B2 selected. Control+Option+B in the grid closed at Summary!B2. The pane shows the active return shortcut when the grid owns focus. |
+| A shortcut could arrive before the pane module loaded | Associated both trace actions early. The first Control+Q and Control+Shift+Q worked in separate fresh desktop sessions. The WebKit suite holds the module request and sends each command before releasing it. |
+| A close request could be ignored after a rejected hide or a focus transition | WebKit covers a rejected hide, unavailable source, key release alone, rapid navigation, an active shortcut field and a delayed blur after native close. |
+| Repeated range expressions, negative references and merged areas could lose or duplicate links | Regression tests cover range coverage, overlapping areas, named inputs, whole columns, repeated groups and re-expanding an explored cell. |
+| A single map shortcut could execute twice | WebKit delivers the key via both the pane and the Office action in either order and requires one operation. Clearing a custom key restores the default and leaves unrelated conflicts untouched. |
+| The Mac launcher could duplicate an existing Finder sideload | Tests cover current, old, duplicate and unrelated files, blocked folders, declined trust, port conflicts and shutdown during startup. |
+
+The Mac package check verifies the checksum, current-user installation domain, no install scripts, bundle signatures and both CPU architectures. It compares the extracted assets to the source, serves them using bundled Node and real TLS, exercises the compiled overlay with an empty frame, and stops the server. It uses a disposable home and simulated Keychain commands. The extracted launcher was also opened and visually inspected on Apple silicon. These checks do not install the app into the user profile or establish Apple notarization. The Windows launcher was reviewed but was not rerun in this Mac pass.
+
+For release verification run `npm test`, `npm run test:browser`, `npm audit`, `npm run validate`, `npm run package:mac` and `npm run test:pkg`. The manifest validator checks the development manifest. A real desktop workbook is still required to check how Excel delivers keyboard events.
+
 In the Mac desktop run, Escape from Debt!B2 after drilling into Debt!B4 returned to Summary!B2 and closed the pane. The native X from Debt!B7 also restored Summary!B2. The helper reported a visible panel with Excel in front. The pane uses **Color paused** when it is waiting for the native highlight to appear.
 
 With the expanded-row build, both B4 branches stayed open in Excel for Mac. Cash Flow showed 200 and 50, and Debt showed 25 and 75 before visiting their children. Six Up presses moved from Debt!B3 through Debt!B2, Debt!B4, Cash Flow!B3, Cash Flow!B2 and Cash Flow!B4 to Summary!B2. The selected sheet and address matched each row. For dependents, the path from Cash Flow!B2 through Cash Flow!B4 and Summary!B2 showed both B7 formulas together. Right on the final leaf kept the list open. Up returned through all five rows. Left collapsed a branch, Right reopened it, and Escape closed the pane at Cash Flow!B2.

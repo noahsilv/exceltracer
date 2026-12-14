@@ -219,6 +219,47 @@ test('bulk expansion bounds generated cells and leaves further blocks available 
   assert.equal(outline.visible(false).find(e=>e.row===target).row.location,'Inputs!L9');
 });
 
+test('Excel merged ranges are counted once only when the formula covers the whole area',()=>{
+  function links(formula,label) {
+    const sheet='Summary';
+    const outline=new TraceOutline({...traceOf(sheet,[label],formula),sheetId:sheet,address:'Z2'},'inputs');
+    return outline.loaded(outline.root).references.map(r=>r.ref.address);
+  }
+  assert.deepEqual(links('=SUM(A1:A3,A4:A6)','A1:A6'),['A1:A3','A4:A6']);
+  assert.deepEqual(links('=SUM(A1:B2,C1:C2)','A1:C2'),['A1:B2','C1:C2']);
+  assert.deepEqual(links('=SUM(A1:B2,B1:C2)','A1:C2'),['A1:B2','B1:C2']);
+  assert.deepEqual(links('=SUM(A1:B2,A1:B2,NamedInput)','A1:C2'),['A1:B2','A1:C2']);
+  assert.deepEqual(links('=SUM(A:A,B:B)','A:B'),['A:A','B:B']);
+  assert.deepEqual(links('=SUM(A1:A2,A4,NamedInput)','A1:A4'),['A1:A2','A4','A1:A4']);
+});
+
+test('negative references keep the formula span and repeated ranges each expand in formula view',()=>{
+  const formula="=-'Cash Flow'!$B$3";
+  const outline=new TraceOutline(traceOf('Cash Flow',['B3'],formula),'inputs');
+  const ref=outline.loaded(outline.root).references[0];
+  assert.ok(ref.part);
+  assert.equal(formula.slice(ref.part.start,ref.part.end),"'Cash Flow'!$B$3");
+  const twice=new TraceOutline(traceOf('Summary',['B1:B2'],'=SUM(B1:B2,B1:B2)'),'inputs');
+  assert.equal(twice.visible(false).length,2);
+  const ranges=twice.visible(true).filter(e=>e.row.group?.kind==='range');
+  assert.equal(ranges.length,2);
+  twice.expand(ranges[1].row);
+  assert.deepEqual(twice.visible(true).slice(-2).map(e=>e.row.ref.address),['B1','B2']);
+});
+
+test('bulk toggle reopens a previously traced cell within a range',()=>{
+  const outline=new TraceOutline(traceOf('Inputs',['B1:B2']),'inputs');
+  const range=outline.visible(false)[1].row;
+  outline.expand(range);
+  const b=outline.visible(false)[2].row;
+  outline.attach({...traceOf('Other',['C7']),sheet:'Inputs',sheetId:'Inputs',address:'B1'},b);
+  assert.equal(outline.visible(false).length,5);
+  outline.toggleAll(false);
+  assert.equal(outline.visible(false).length,2);
+  outline.toggleAll(false);
+  assert.deepEqual(outline.visible(false).map(e=>e.row.title),['D2','B1:B2','B1','C7','B2']);
+});
+
 test('two toggles remove only our rules and skip disabled colors', async()=>{
   const prior={type:'Custom',custom:{rule:{formula:'=B2>0',load(){}}},delete(){assert.fail('User rule removed');}};
   const all=[prior], applied=[];

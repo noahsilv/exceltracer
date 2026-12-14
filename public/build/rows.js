@@ -11,11 +11,6 @@ function coords(a) {
         return;
     return [Array.from(m[1]).reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0), Number(m[2])];
 }
-function contains(rect, cell) {
-    const [a, b = a] = rect.split(':');
-    const p = coords(a), q = coords(b), t = coords(cell);
-    return !!(p && q && t && p.every((v, i) => t[i] >= v && t[i] <= q[i]));
-}
 function cellName(col, row) {
     let letters = '';
     while (col > 0) {
@@ -26,8 +21,8 @@ function cellName(col, row) {
     return letters + row;
 }
 function bounds(address) {
-    const [a, b] = plain(address).split(':');
-    if (!a || !b)
+    const [a, b = a, ...extra] = plain(address).split(':');
+    if (!a || !b || extra.length || (!address.includes(':') && !coords(a)))
         return;
     const columns = /^[A-Z]+$/.test(a) && /^[A-Z]+$/.test(b);
     const rows = /^\d+$/.test(a) && /^\d+$/.test(b);
@@ -41,6 +36,33 @@ function bounds(address) {
         return box;
 }
 const size = (box) => (box.right - box.left + 1) * (box.bottom - box.top + 1);
+const encloses = (outer, inner) => outer.left <= inner.left && outer.top <= inner.top &&
+    outer.right >= inner.right && outer.bottom >= inner.bottom;
+// Excel can merge adjacent references. Check the union of the parsed pieces
+// at row boundaries, without enumerating cells or counting overlaps twice.
+function covers(area, parts) {
+    if (parts.reduce((n, part) => n + size(part), 0) < size(area))
+        return false;
+    const ordered = parts.slice().sort((a, b) => a.left - b.left);
+    const cuts = new Set([area.top, ...parts.flatMap(p => [p.top, p.bottom + 1])]);
+    for (const y of cuts) {
+        if (y > area.bottom)
+            continue;
+        let next = area.left;
+        for (const part of ordered) {
+            if (y < part.top || y > part.bottom)
+                continue;
+            if (part.left > next)
+                return false;
+            next = Math.max(next, part.right + 1);
+            if (next > area.right)
+                break;
+        }
+        if (next <= area.right)
+            return false;
+    }
+    return true;
+}
 const label = (box) => cellName(box.left, box.top) + ':' + cellName(box.right, box.bottom);
 const sheetOf = (row) => row.location.slice(0, row.location.lastIndexOf('!'));
 function groupRange(row, box) {
@@ -112,7 +134,8 @@ function byWorksheet(rows) {
 }
 export function traceTree(trace, mode) {
     const used = new Set();
-    const individual = new Map();
+    const areas = trace.related.map(r => bounds(r.label));
+    const coverage = new Map();
     function related(i) {
         const r = trace.related[i];
         return { title: r.label, location: r.sheet + '!' + r.label, value: r.value || undefined,
@@ -128,21 +151,21 @@ export function traceTree(trace, mode) {
         const bang = word.lastIndexOf('!');
         const sheet = bang < 0 ? trace.sheet : word.slice(0, bang).replace(/^'|'$/g, '').replace(/''/g, "'");
         const addr = plain(word.slice(bang + 1));
-        const [start, end = start] = addr.split(':');
-        const i = trace.related.findIndex(r => r.sheet.toUpperCase() === sheet.toUpperCase() &&
-            (plain(r.label) === addr || (contains(r.label, start) && contains(r.label, end))));
+        const box = bounds(addr);
+        const i = trace.related.findIndex((r, index) => r.sheet.toUpperCase() === sheet.toUpperCase() &&
+            (plain(r.label) === addr || (box && areas[index] && encloses(areas[index], box))));
         if (i >= 0) {
             const r = trace.related[i];
             if (plain(r.label) === addr)
                 used.add(i);
-            else if (start === end) {
-                const members = individual.get(i) || new Set();
-                members.add(addr);
-                individual.set(i, members);
+            else if (box) {
+                const parts = coverage.get(i) || [];
+                parts.push(box);
+                coverage.set(i, parts);
             }
             row.location = r.sheet + '!' + addr;
             row.ref = { sheetId: r.sheetId, address: addr };
-            if (plain(r.label) === addr || (start === end && plain(r.address) === addr && !r.label.includes(':')))
+            if (plain(r.label) === addr)
                 row.value = r.value || undefined;
         }
         else if (/^(?:\d+(?:\.\d*)?(?:E[+-]?\d+)?|TRUE|FALSE|"(?:[^"]|"")*")$/i.test(word))
@@ -153,15 +176,12 @@ export function traceTree(trace, mode) {
         ref: { sheetId: trace.sheetId, address: trace.address }, children: [] };
     if (mode === 'inputs' && trace.formula)
         root.children.push(describe(expression(trace.formula)));
-    trace.related.forEach((area, i) => {
+    areas.forEach((area, i) => {
         if (used.has(i))
             return;
         // If a name or a structured reference accounts for the rest of a merged area,
         // retain Excel's full block as a navigable result.
-        const [a, b = a] = plain(area.label).split(':');
-        const p = coords(a), q = coords(b);
-        const size = p && q ? (q[0] - p[0] + 1) * (q[1] - p[1] + 1) : undefined;
-        if (!individual.has(i) || individual.get(i).size !== size)
+        if (!area || !covers(area, coverage.get(i) || []))
             root.children.push(related(i));
     });
     return root;
@@ -198,15 +218,18 @@ export class TraceOutline {
         const references = referenceRows(parsed);
         const items = byWorksheet(references);
         const branch = { root, trace, references, items, components: parsed.children || [] };
-        for (const member of references) {
-            const box = bounds(member.ref.address);
+        // The formula view retains every occurrence of a repeated range.
+        const prepare = (member) => {
+            const box = member.ref && bounds(member.ref.address);
             if (box && size(box) > 1) {
                 groupRange(member, box);
                 this.collapse(member);
             }
-        }
+            member.children?.forEach(prepare);
+        };
+        branch.components.forEach(prepare);
         for (const item of items)
-            if (item.group)
+            if (item.group?.kind === 'sheet')
                 this.collapse(item);
         this.branches.set(root, branch);
         this.collapsed.delete(root);
@@ -261,6 +284,10 @@ export class TraceOutline {
             branches.push(row);
             if (row.group?.kind !== 'range')
                 children?.forEach(visit);
+            else
+                for (const child of children || [])
+                    if (this.loaded(child))
+                        visit(child);
         };
         visit(this.root);
         return branches;

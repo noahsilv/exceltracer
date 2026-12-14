@@ -1,0 +1,84 @@
+#!/bin/bash
+# Build a current-user-only preview. Only the app goes in the payload.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+[[ "$(uname -s)" == Darwin ]] || { echo 'This build needs the macOS SDK.' >&2; exit 1; }
+version=$(node -p 'require("./package.json").version')
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+product="Formula-Trace-$version-macos-universal-unsigned.pkg"
+work=$(mktemp -d "${TMPDIR:-/tmp}/formula-trace-build.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+app="$work/root/Formula Trace.app"
+contents="$app/Contents"
+resources="$contents/Resources"
+sourceDir=packaging/macos
+mkdir -p "$contents"/{MacOS,Helpers} "$resources"/{examples,licenses,public/build,portable,scripts} \
+  "$work"/{Installer,FormulaTrace.iconset} dist
+
+# Extract the official universal runtime. Never run Node's installer, npm or
+# its install scripts on the recipient's machine. Keep the vendor signature.
+runtime=24.24.0
+digest=da6b2823d4f2684b95e1073151cb21f7efa3ecacf03f0f0a7b179fc7f69cc0de
+cache="$HOME/Library/Caches/Formula Trace/Build"
+mkdir -p "$cache"
+pkg="$cache/node-v$runtime.pkg"
+sha256() { shasum -a 256 "$1" | cut -d ' ' -f 1; }
+if [[ ! -f "$pkg" ]]; then
+  curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --max-time 240 \
+    "https://nodejs.org/dist/v$runtime/node-v$runtime.pkg" -o "$work/node.pkg"
+  [[ "$(sha256 "$work/node.pkg")" == "$digest" ]] || { echo 'Invalid runtime download.' >&2; exit 1; }
+  mv -n "$work/node.pkg" "$pkg"
+fi
+[[ "$(sha256 "$pkg")" == "$digest" ]] || { echo 'Wrong Node installer checksum.' >&2; exit 1; }
+pkgutil --check-signature "$pkg" > "$work/node-signature.txt"
+grep -F 'Developer ID Installer: Node.js Foundation (HX7739G8FX)' "$work/node-signature.txt"
+pkgutil --expand-full "$pkg" "$work/runtime"
+cp -X "$work/runtime/node-v$runtime.pkg/Payload/usr/local/bin/node" "$contents/Helpers/node"
+cp -X "$work/runtime/Resources/license.rtf" "$resources/licenses/Node.rtf"
+codesign --verify --strict "$contents/Helpers/node"
+for arch in arm64 x86_64; do lipo "$contents/Helpers/node" -verify_arch "$arch"; done
+[[ "$("$contents/Helpers/node" --version)" == "v$runtime" ]]
+
+# Package only this project's fixed public files and the exact synthetic sample.
+sample=examples/Debt-Model-Mac.xlsx
+[[ "$(sha256 "$sample")" == 2103d80f5a441bf7b96b063edfcdf60de59754bd56e7f38f192feda950172983 ]] ||
+  { echo 'Sample changed. Verify the synthetic workbook before packaging.' >&2; exit 1; }
+for file in manifest.xml "$sample" portable/{certificate.cjs,forge-LICENSE.txt} \
+  scripts/{mac,mac-app,mac-overlay,pane-server}.mjs \
+  public/{index.html,help.html,pane.css,shortcuts.json,icon-16.png,icon-32.png,icon-80.png} \
+  public/build/{excel,expression,map,navigation,pane,rows,tint}.js; do
+  [[ -f "$file" && ! -L "$file" ]]
+  cp -X "$file" "$resources/$file"
+  chmod 644 "$resources/$file"
+done
+sed "s/@VERSION@/$version/g" "$sourceDir/Info.plist" > "$contents/Info.plist"
+plutil -lint "$contents/Info.plist" "$sourceDir/Components.plist"
+swift "$sourceDir/AppIcon.swift" "$work/FormulaTrace.iconset"
+iconutil --convert icns "$work/FormulaTrace.iconset" --output "$resources/FormulaTrace.icns"
+
+compile_universal() {
+  local input="$1" output="$2" arch
+  for arch in arm64 x86_64; do
+    swiftc -O -target "$arch-apple-macosx14.0" "$input" -o "$work/$arch"
+  done
+  lipo -create "$work/arm64" "$work/x86_64" -output "$output"
+  for arch in arm64 x86_64; do lipo "$output" -verify_arch "$arch"; done
+}
+compile_universal scripts/trace-overlay.swift "$contents/Helpers/TraceOverlay"
+compile_universal "$sourceDir/Launcher.swift" "$contents/MacOS/FormulaTrace"
+# Ad hoc signatures protect bundle integrity, not publisher identity.
+codesign --force --sign - --timestamp=none "$contents/Helpers/TraceOverlay"
+codesign --force --sign - --timestamp=none "$app"
+codesign --verify --deep --strict "$app"
+
+sed "s/@VERSION@/$version/g" "$sourceDir/Distribution.xml" > "$work/Distribution.xml"
+cp -X "$sourceDir"/{Welcome,Finish}.txt "$work/Installer/"
+pkgbuild --root "$work/root" --install-location /Applications \
+  --identifier io.github.noahsilv.formulatrace.app --version "$version" \
+  --component-plist "$sourceDir/Components.plist" "$work/FormulaTrace.pkg"
+productbuild --distribution "$work/Distribution.xml" --package-path "$work" \
+  --resources "$work/Installer" "$work/$product"
+(cd "$work" && shasum -a 256 "$product" > "$product.sha256")
+mv "$work/$product" "$work/$product.sha256" dist/
+echo "Built dist/$product"
+echo "Unsigned preview. Run npm run test:pkg before sharing."

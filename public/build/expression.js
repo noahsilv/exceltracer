@@ -79,6 +79,9 @@ export function expression(formula) {
             return { ...leaf, text: formula.slice(split, split + size), children: [
                     read(lo, split, depth + 1), read(split + size, hi, depth + 1)
                 ] };
+        if ((raw[0] === '+' || raw[0] === '-') && raw.length > 1) {
+            return { ...leaf, text: raw[0], children: [read(lo + 1, hi, depth + 1)] };
+        }
         const name = formula.slice(lo, open);
         if (open >= lo && close === hi - 1 && (!name || /^[\w.]+$/.test(name))) {
             if (!name)

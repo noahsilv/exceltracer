@@ -1,0 +1,9 @@
+Formula Trace for Excel
+
+This installer places Formula Trace in the Applications folder of your home directory. It includes a private Node.js runtime, a Mac cell highlight helper and a sample workbook. It runs no installation scripts.
+
+Requires macOS 14 or later and Microsoft 365 Excel for Mac with add-ins allowed. Quit an earlier Formula Trace launcher before upgrading. Save your work before restarting Excel.
+
+This preview has no Apple Developer ID signature or notarization. Install only if your organization and Mac allow it.
+
+On first use, the app offers to set up an Excel add-in and starts a local HTTPS server. macOS may ask you to approve a localhost certificate. Installation alone makes no Keychain changes.

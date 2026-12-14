@@ -20,7 +20,10 @@ let highlighted: (Highlight & {branch:Branch}) | undefined;
 let closing = false;
 // Office can start the shared runtime in the background before showing a pane.
 let paneShown = false;
-let lastKey:{mode:Mode;route:'office'|'pane';at:number}|undefined;
+type Shortcut=Mode|'map';
+let focusTicket=0;
+let returnShortcut:string|null='Ctrl+Alt+B';
+let lastKey:{mode:Shortcut;route:'office'|'pane';at:number}|undefined;
 let tint:CellTint | undefined;
 const colors = readColors();
 let pending = Promise.resolve();
@@ -32,6 +35,7 @@ const inTree = () => nav.mode === 'inputs' && treeSwitch().checked;
 const selectedEntry = () => flat.find(item=>item.row===selected);
 const currentBranch = () => selectedEntry()?.branch;
 function focusRow(row: HTMLTableRowElement,revealChildren=false) {
+  if (closing) return;
   if (!document.hasFocus()) window.focus();
   row.focus({preventScroll:true});
   // Keep the formula visible on short panes. Scroll only the results table.
@@ -239,6 +243,7 @@ async function selectionChanged() {
   if (!group || closing) return;
   void queue(async()=>{
     if (group!==highlighted || await stillSelected(group)) return;
+    tint?.clear();
     highlighted=undefined;
     previewed=undefined;
     showTraceCount();
@@ -356,7 +361,7 @@ async function shortcut(mode:Mode) {
   }
   await fromSheet(mode);
 }
-function traceKey(mode:Mode,route:'office'|'pane') {
+function shortcutKey(mode:Shortcut,route:'office'|'pane') {
   // A single physical keypress can reach both Excel's Office action and the
   // WebView. Pair opposite routes on arrival, before asynchronous Excel work.
   // Consecutive presses from the same route always count separately.
@@ -365,7 +370,8 @@ function traceKey(mode:Mode,route:'office'|'pane') {
     lastKey=undefined;
     return pending;
   }
-  lastKey=paneShown ? {mode,route,at} : undefined;
+  lastKey=paneShown || mode==='map' ? {mode,route,at} : undefined;
+  if (mode==='map') return queue(mapSheet);
   return queue(()=>route==='office' ? shortcut(mode) : drill(selected,mode));
 }
 async function fromSheet(mode:Mode) {
@@ -399,6 +405,7 @@ async function back() {
   else if (tree) await preview(tree);
 }
 async function close(restore:boolean, hostClosed=false) {
+  focusTicket++;
   tint?.clear();
   paneShown=false;
   lastKey=undefined;
@@ -424,14 +431,64 @@ async function close(restore:boolean, hostClosed=false) {
     describeStep();
     drawFormula();
     // Excel may refuse to return to a deleted, hidden or protected source.
-    if (!hostClosed) await Office.addin.hide();
+    if (!hostClosed) {
+      try { await Office.addin.hide(); }
+      catch {
+        // Keep Close and Escape usable if Excel temporarily rejects hide.
+        // A failed close must not restore the tint or strand a hidden pane.
+        paneShown=true;
+        openedAt=source;
+        closedRoot=undefined;
+        throw Error('Excel could not close the explorer. Press Esc again or use the pane’s ×.');
+      }
+    }
   }
 }
 function dismiss(restore:boolean) {
-  if (closing) return;
+  if (closing || (!openedAt && !paneShown)) return pending;
   closing=true;
   tint?.clear();
-  void queue(()=>close(restore)).finally(()=>{closing=false;});
+  return queue(()=>close(restore)).finally(()=>{closing=false;});
+}
+
+// A Mac worksheet selection can take first-responder status away from the
+// WebView. Retry once for the same preview, leaving a new grid selection,
+// a hidden pane, and any intervening user interaction alone.
+function lostFocus() {
+  const ticket=++focusTicket;
+  const source=openedAt, target=previewed;
+  if (!source || !paneShown || closing || document.hidden ||
+      document.activeElement?.closest('input,textarea,select')) return;
+  const active=()=>ticket===focusTicket && paneShown && !closing && openedAt===source &&
+    !document.hidden && !document.hasFocus();
+  window.setTimeout(async()=>{
+    if (!active()) return;
+    let same=false;
+    if (target && previewed===target) {
+      try { same=await stillSelected(target); } catch { /* Excel is busy or editing. */ }
+    }
+    if (!active()) return;
+    const row=byId('rows').querySelector<HTMLTableRowElement>('tr[aria-current=true]');
+    if (row && same && previewed===target && !waiting) {
+      // WebKit can keep the row as activeElement after native keyboard
+      // focus moves. A focus call on that same element alone is a no-op.
+      if (document.activeElement===row) row.blur();
+      focusRow(row);
+      if (!active()) return;
+      if (Office.context.platform===Office.PlatformType.Mac) {
+        try { await Office.addin.showAsTaskpane(); } catch { /* Already visible. */ }
+        if (!active()) return;
+        if (document.activeElement===row) row.blur();
+        focusRow(row);
+        if (!active()) return;
+      }
+    }
+    const indicator=byId('tint');
+    indicator.dataset.mode='grid';
+    indicator.title='Return to the source and close from the worksheet';
+    const key=Office.context.platform===Office.PlatformType.Mac ? returnShortcut?.replace(/Alt/i,'⌥') : returnShortcut;
+    indicator.textContent=key ? key+' closes' : 'Grid active';
+  },130);
 }
 async function mapSheet() {
   byId('status').textContent='Checking formula map…';
@@ -452,25 +509,32 @@ function move(key:string) {
   const next=key==='Home' ? tree : key==='ArrowUp' ? flat[i-1]?.row : flat[i+1]?.row;
   if (next) return preview(next);
 }
-document.addEventListener('pointerdown',()=>{lastKey=undefined;},true);
+document.addEventListener('pointerdown',()=>{lastKey=undefined;focusTicket++;},true);
+function escapeKey(e:KeyboardEvent) {
+  if (e.isComposing || e.metaKey || e.altKey || e.ctrlKey || (!openedAt && !paneShown)) return;
+  if (e.key!=='Escape' && e.key!=='Esc' && e.code!=='Escape' && e.keyCode!==27) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  void dismiss(true);
+}
+// Handle Escape before Office or an input field can stop propagation. On a
+// focus transition the WebView can receive just the release, not the press.
+window.addEventListener('keydown',escapeKey,true);
+window.addEventListener('keyup',escapeKey,true);
 document.addEventListener('keydown',e=>{
   if (e.isComposing || e.metaKey || e.altKey) return;
-  // Handle Escape before excluding form controls, including the shortcut editor.
-  if (!e.ctrlKey && e.key==='Escape') {
-    e.preventDefault(); e.stopPropagation(); dismiss(true); return;
-  }
   if (closing || (e.target instanceof Element && e.target.closest('input,textarea,select'))) return;
   const ctrl=e.ctrlKey;
   const key=e.key.toLowerCase();
-  if (ctrl && key==='q') {
+  if (ctrl && (key==='q' || (e.shiftKey && key==='m'))) {
     e.preventDefault(); e.stopPropagation();
-    if (!e.repeat) void traceKey(e.shiftKey?'dependents':'inputs','pane');
+    const mode=key==='m'?'map':e.shiftKey?'dependents':'inputs';
+    if (!e.repeat) void shortcutKey(mode,'pane');
     return;
   }
   if (!['control','shift'].includes(key)) lastKey=undefined;
   let action:(()=>Promise<void>|void)|undefined;
-  if (ctrl && e.shiftKey && key==='m') action=mapSheet;
-  else if (ctrl && key==='backspace') action=back;
+  if (ctrl && key==='backspace' && !e.repeat) action=back;
   else if (!ctrl && !e.shiftKey && key==='h' && !e.repeat) action=toggleHighlight;
   else if (!ctrl && e.target instanceof Element && (e.target.closest('#rows') || e.target===document.body)) {
     if (key==='enter') { e.preventDefault(); e.stopPropagation(); dismiss(false); return; }
@@ -478,7 +542,7 @@ document.addEventListener('keydown',e=>{
   }
   if (action) { e.preventDefault(); e.stopPropagation();
     if (e.repeat && waiting && e.key.startsWith('Arrow')) return;
-    void queue(async()=>{await action!();}); }
+    void queue(async()=>{if (!closing) await action!();}); }
 },true);
 
 Office.onReady(async info=>{
@@ -491,13 +555,19 @@ Office.onReady(async info=>{
     indicator.textContent=mode==='colored'?'Cell color on':mode==='starting'?'Starting cell color…':
       mode==='paused'?'Color paused':mode==='selection'?'Excel selection only':'';
   });
+  window.addEventListener('blur',lostFocus);
   window.addEventListener('focus',()=>{
+    focusTicket++;
     if (openedAt && !closing && document.activeElement?.closest('#rows')) tintSelection();
   });
-  Office.actions.associate('TraceInputs',()=>traceKey('inputs','office'));
-  Office.actions.associate('TraceUsers',()=>traceKey('dependents','office'));
-  Office.actions.associate('ToggleMap',()=>queue(mapSheet));
-  Office.actions.associate('ReturnCell',()=>queue(back));
+  const host=window as Window & {connectTrace?:(fn:(mode:Mode)=>Promise<void>)=>void};
+  if (host.connectTrace) host.connectTrace(mode=>shortcutKey(mode,'office'));
+  else {
+    Office.actions.associate('TraceInputs',()=>shortcutKey('inputs','office'));
+    Office.actions.associate('TraceUsers',()=>shortcutKey('dependents','office'));
+  }
+  Office.actions.associate('ToggleMap',()=>shortcutKey('map','office'));
+  Office.actions.associate('ReturnCell',()=>openedAt && paneShown ? dismiss(true) : queue(back));
   Office.actions.associate('MapFromRibbon', (event:Office.AddinCommands.Event)=>{
     void queue(mapSheet).finally(()=>event.completed());
   });
@@ -533,15 +603,21 @@ Office.onReady(async info=>{
   if (Office.context.requirements.isSetSupported('KeyboardShortcuts','1.1')) {
     const form=byId('bindings') as HTMLFormElement;
     const details=byId('keys') as HTMLDetailsElement;
+    const readBindings=async()=>{
+      const keys=await Office.actions.getShortcuts();
+      if ('ReturnCell' in keys) returnShortcut=keys.ReturnCell;
+      return keys;
+    };
+    void readBindings().catch(()=>{ /* Keep the default hint until Excel is ready. */ });
     details.ontoggle=()=>{
       if (!details.open || !form.hidden) return;
       void queue(async()=>{
-        const hotkeys=await Office.actions.getShortcuts();
+        const hotkeys=await readBindings();
         const labels:Record<string,string>={TraceInputs:'Precedents',TraceUsers:'Dependents',ToggleMap:'Formula map',ReturnCell:'Return'};
         form.replaceChildren();
         for (const [id,label] of Object.entries(labels)) {
           const field=document.createElement('input');
-          field.name=id;field.value=hotkeys[id] || '';field.placeholder='Unassigned';
+          field.name=id;field.defaultValue=hotkeys[id] || '';field.placeholder='Unassigned';
           const item=document.createElement('label');item.append(label,field);form.append(item);
         }
         const save=document.createElement('button');save.type='submit';save.textContent='Save worksheet shortcuts';
@@ -551,9 +627,17 @@ Office.onReady(async info=>{
     form.onsubmit=event=>{
       event.preventDefault();
       void queue(async()=>{
-        const keys:Record<string,string>={};
-        form.querySelectorAll('input').forEach(input=>{if(input.value.trim()) keys[input.name]=input.value.trim();});
-        await Office.actions.replaceShortcuts(keys);
+        const keys:Record<string,string|null>={};
+        const fields=form.querySelectorAll('input');
+        fields.forEach(input=>{
+          const value=input.value.trim();
+          if (value!==input.defaultValue) keys[input.name]=value || null;
+        });
+        // Microsoft's documented null restores the default. @types/office-js
+        // still narrows the value to string. Leave untouched conflicts alone.
+        if (Object.keys(keys).length) await Office.actions.replaceShortcuts(keys as Record<string,string>);
+        const current=await readBindings();
+        fields.forEach(input=>{input.defaultValue=input.value=current[input.name] || '';});
         byId('status').textContent='Worksheet shortcuts saved in Excel.';
       });
     };

@@ -5,6 +5,7 @@ window.activeSheet = 'Summary';
 window.lastSelection = {};
 window.visible = true;
 window.formatAccesses = 0;
+window.mapChecks = 0;
 let onVisibility, onSelection;
 window.hostVisibility = shown => {
   window.visible = shown;
@@ -82,6 +83,7 @@ function range(key) {
     left: 50, top: 35, width: 45, height: 18, load() {}, getCell: () => range(firstKey),
     select() {
       if (window.activeSheet !== name) throw Error('Wrong sheet active');
+      if (window.rejectCell===key) throw Error('Cell unavailable');
       window.active = key;
       window.lastSelection[name]=address;
       document.activeElement?.blur();
@@ -98,7 +100,17 @@ window.Office = {
   context: {platform:'Mac',requirements: {isSetSupported: () => true}},
   actions: {
     associate(id, fn) { window.commands[id] = fn; },
-    async getShortcuts() { return {TraceInputs:'Ctrl+Q',TraceUsers:'Ctrl+Shift+Q'}; }
+    async getShortcuts() {
+      return {TraceInputs:'Ctrl+Q',TraceUsers:'Ctrl+Shift+Q',ReturnCell:'Ctrl+Alt+B',ToggleMap:null,...window.userKeys};
+    },
+    async replaceShortcuts(update) {
+      window.userKeys ||= {};
+      window.lastUpdate=update;
+      for (const [action,key] of Object.entries(update)) {
+        if (key===null) delete window.userKeys[action];
+        else window.userKeys[action]=key;
+      }
+    }
   },
   VisibilityMode: {hidden:'Hidden', taskpane:'Taskpane'},
   addin: {
@@ -114,7 +126,11 @@ window.Excel = {
       getSelectedRanges: () => sheet(window.activeSheet).getRanges(window.active.split('!')[1]),
       onSelectionChanged:{add(fn){ onSelection=fn; }},
       onActivated:{add(){}},
-      worksheets: {getItem: sheet,onActivated:{add(){}}},
+      worksheets: {getItem: sheet,onActivated:{add(){}},getActiveWorksheet:()=>({
+        name:'Empty sheet',load(){},
+        getRange:()=>({conditionalFormats:{load(){},items:[]}}),
+        getUsedRangeOrNullObject(){window.mapChecks++;return {isNullObject:true,load(){}};}
+      })},
       application: {activeWindow: {
         load(){}, scrollIntoView() {},
         visibleRange:{left:0,top:0,width:800,height:400,load(){}},

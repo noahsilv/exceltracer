@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>Formula Trace for Excel @VERSION@</title>
+    <welcome file="Welcome.txt" mime-type="text/plain"/>
+    <conclusion file="Finish.txt" mime-type="text/plain"/>
+    <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="false"/>
+    <options customize="never" hostArchitectures="arm64,x86_64" require-scripts="false"/>
+    <volume-check>
+        <allowed-os-versions><os-version min="14.0"/></allowed-os-versions>
+    </volume-check>
+    <choices-outline><line choice="app"/></choices-outline>
+    <choice id="app" title="Formula Trace" visible="false">
+        <pkg-ref id="io.github.noahsilv.formulatrace.app"/>
+    </choice>
+    <pkg-ref id="io.github.noahsilv.formulatrace.app" version="@VERSION@" onConclusion="none">FormulaTrace.pkg</pkg-ref>
+</installer-gui-script>
