@@ -78,3 +78,69 @@ export function referenceRows(tree: TreeRow): TreeRow[] {
   tree.children?.forEach(visit);
   return rows;
 }
+
+export interface Branch {
+  root:TreeRow;
+  trace:Trace;
+  references:TreeRow[];
+  components:TreeRow[];
+}
+
+export interface VisibleRow {
+  row:TreeRow;
+  depth:number;
+  parent?:TreeRow;
+  // The branch whose formula is displayed for this row. Expansion changes
+  // the formula context without losing the row's position among its siblings.
+  branch:Branch;
+  expanded:boolean;
+  expandable:boolean;
+  circular:boolean;
+}
+
+// Keep Excel's direct links separate from the parser's expression children.
+// A shared input may occur in several branches, each expanded independently.
+// Only ancestors of the current path count as cycles.
+export class TraceOutline {
+  readonly root:TreeRow;
+  private branches=new WeakMap<TreeRow,Branch>();
+  private collapsed=new Set<TreeRow>();
+
+  constructor(trace:Trace,readonly mode:Mode) {
+    this.root=this.attach(trace).root;
+  }
+
+  attach(trace:Trace,row?:TreeRow):Branch {
+    const parsed=traceTree(trace,this.mode);
+    const root=row || parsed;
+    const branch={root,trace,references:referenceRows(parsed),components:parsed.children || []};
+    this.branches.set(root,branch);
+    this.collapsed.delete(root);
+    return branch;
+  }
+
+  loaded(row:TreeRow) { return this.branches.get(row); }
+  collapse(row:TreeRow) { this.collapsed.add(row); }
+  expand(row:TreeRow) { this.collapsed.delete(row); }
+
+  visible(components:boolean):VisibleRow[] {
+    const entries:VisibleRow[]=[];
+    const path=new Set<string>();
+    const visit=(row:TreeRow,owner:Branch,depth:number,parent?:TreeRow)=>{
+      const key=row.ref && JSON.stringify([row.ref.sheetId,plain(row.ref.address)]);
+      const circular=!!key && path.has(key);
+      const loaded=this.loaded(row);
+      const children=loaded ? (components ? loaded.components : loaded.references) : row.children;
+      const expandable=!circular && (!!children?.length || (!!row.ref && !loaded));
+      const expanded=expandable && !!children?.length && !this.collapsed.has(row);
+      const branch=expanded && loaded ? loaded : owner;
+      entries.push({row,depth,parent,branch,expanded,expandable,circular});
+      if (!expanded) return;
+      if (key) path.add(key);
+      children!.forEach(child=>visit(child,branch,depth+1,row));
+      if (key) path.delete(key);
+    };
+    visit(this.root,this.loaded(this.root)!,0);
+    return entries;
+  }
+}

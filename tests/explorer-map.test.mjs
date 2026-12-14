@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {mapKind, palette, toggleMap} from '../public/build/map.js';
 import {expression} from '../public/build/expression.js';
-import {traceTree} from '../public/build/rows.js';
+import {TraceOutline, traceTree} from '../public/build/rows.js';
 
 test('map classifications use relative formula patterns and quoted strings',()=>{
   const f='=RC[-1]*R2C';
@@ -37,6 +37,48 @@ test('references inside a merged dependency area point to each actual cell',()=>
   const root=traceTree(t,'inputs');
   assert.equal(root.children.length,1);
   assert.deepEqual(root.children[0].children.map(r=>r.ref.address),['B2','B3']);
+});
+
+test('inline expansion keeps shared references independent and stops only circular paths',()=>{
+  function make(address,...links) {
+    return {sheet:'Sheet',sheetId:'s',address,formula:'',value:'1',total:links.length,
+      related:links.map(label=>({sheet:'Sheet',sheetId:'s',address:label,label,value:'1'}))};
+  }
+  const outline=new TraceOutline(make('A1','B1','C1'),'dependents');
+  const [,b,c]=outline.visible(false).map(e=>e.row);
+  const dViaB=outline.attach(make('B1','D1'),b).references[0];
+  const dViaC=outline.attach(make('C1','D1'),c).references[0];
+  outline.attach(make('D1','$A$1'),dViaB);
+  const all=outline.visible(false);
+  assert.deepEqual(all.map(e=>e.row.ref.address),['A1','B1','D1','$A$1','C1','D1']);
+  assert.equal(all[3].circular,true);
+  assert.equal(all[3].expandable,false);
+  assert.equal(all[5].circular,false);
+  assert.equal(all[5].expandable,true);
+  assert.equal(all[5].row,dViaC);
+  assert.equal(all[3].branch.root,dViaB);
+  outline.collapse(b);
+  assert.deepEqual(outline.visible(false).map(e=>e.row.ref.address),['A1','B1','C1','D1']);
+  outline.expand(b);
+  assert.equal(outline.visible(false)[2].row,dViaB);
+});
+
+test('expression components and direct references keep their own formulas and parent rows',()=>{
+  const ref=label=>({sheet:'Debt',sheetId:'s',address:label,label,value:'1'});
+  const outline=new TraceOutline({sheetId:'s',sheet:'Debt',address:'E1',formula:'=B1+C1',
+    related:[ref('B1'),ref('C1')],total:2,value:'2'},'inputs');
+  const b=outline.visible(false)[1].row;
+  const branch=outline.attach({sheetId:'s',sheet:'Debt',address:'B1',formula:'=D1*2',
+    related:[ref('D1')],total:1,value:'1'},b);
+  assert.deepEqual(outline.visible(false).map(e=>e.row.title),['E1','B1','D1','C1']);
+  const expression=outline.visible(true);
+  assert.deepEqual(expression.map(e=>e.row.title),['E1','+','B1','*','D1','2','C1']);
+  assert.equal(expression[3].parent,b);
+  assert.equal(expression[4].branch,branch);
+  assert.equal(expression[4].parent,expression[3].row);
+  outline.collapse(expression[3].row);
+  assert.deepEqual(outline.visible(true).map(e=>e.row.title),['E1','+','B1','*','C1']);
+  assert.deepEqual(outline.visible(false).map(e=>e.row.title),['E1','B1','D1','C1']);
 });
 
 test('two toggles remove only our rules and skip disabled colors', async()=>{

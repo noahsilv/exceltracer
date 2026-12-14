@@ -1,21 +1,22 @@
-import { canSelectAreas, inspect, selectReference, sheetHighlight, stillSelected,
+import { canSelectAreas, inspect, loadReferenceValues, selectReference, sheetHighlight, stillSelected,
   type Mode, type CellRef, type Highlight } from './excel.js';
 import { Navigator } from './navigation.js';
 import { CellTint } from './tint.js';
 import { toggleMap, palette, readColors, type Kind } from './map.js';
-import { traceTree, referenceRows, type TreeRow } from './rows.js';
+import { TraceOutline, type TreeRow, type VisibleRow, type Branch } from './rows.js';
 
-const nav = new Navigator(inspect);
+interface View {outline:TraceOutline; selected:TreeRow}
+const nav = new Navigator<View>(inspect);
 const byId = (id:string) => document.getElementById(id)!;
 const button = (id:string) => byId(id) as HTMLButtonElement;
 let tree: TreeRow | undefined;
+let outline:TraceOutline | undefined;
 let selected: TreeRow | undefined;
-let collapsed = new Set<TreeRow>();
-let flat: {row:TreeRow;depth:number;parent?:TreeRow}[] = [];
+let flat: VisibleRow[] = [];
 let closedRoot: CellRef | undefined;
 let openedAt: CellRef | undefined;
 let previewed: CellRef | undefined;
-let highlighted: Highlight | undefined;
+let highlighted: (Highlight & {branch:Branch}) | undefined;
 let closing = false;
 let tint:CellTint | undefined;
 const colors = readColors();
@@ -25,16 +26,32 @@ const pageSize = 100;
 let pageStart = 0;
 const treeSwitch = () => byId('expression-view') as HTMLInputElement;
 const inTree = () => nav.mode === 'inputs' && treeSwitch().checked;
-function focusRow(row: HTMLTableRowElement) {
+const selectedEntry = () => flat.find(item=>item.row===selected);
+const currentBranch = () => selectedEntry()?.branch;
+function focusRow(row: HTMLTableRowElement,revealChildren=false) {
   if (!document.hasFocus()) window.focus();
   row.focus({preventScroll:true});
   // Keep the formula visible on short panes. Scroll only the results table.
   const scroll = byId('scroll');
   const bounds = scroll.getBoundingClientRect();
-  const top = bounds.top + (scroll.querySelector('thead')?.getBoundingClientRect().height || 0);
+  const top = bounds.top + scroll.clientTop + (scroll.querySelector('thead')?.getBoundingClientRect().height || 0);
+  const bottom = bounds.top + scroll.clientTop + scroll.clientHeight;
   const rect = row.getBoundingClientRect();
-  if (rect.top < top) scroll.scrollTop -= top - rect.top;
-  else if (rect.bottom > bounds.bottom) scroll.scrollTop += rect.bottom - bounds.bottom;
+  let end=rect.bottom;
+  // On a short pane the expanded items can all be below the fold. Show
+  // as many as fit without scrolling their selected parent out of sight.
+  if (revealChildren) {
+    const depth=Number(row.getAttribute('aria-level'));
+    let child=row.nextElementSibling;
+    while (child && Number(child.getAttribute('aria-level'))>depth) {
+      const childEnd=child.getBoundingClientRect().bottom;
+      if (childEnd-rect.top>bottom-top) break;
+      end=childEnd;
+      child=child.nextElementSibling;
+    }
+  }
+  if (rect.top < top) scroll.scrollTop -= Math.ceil(top - rect.top);
+  else if (end > bottom) scroll.scrollTop += Math.ceil(end - bottom);
 }
 function queue(task:()=>Promise<void>) {
   waiting++;
@@ -44,14 +61,15 @@ function queue(task:()=>Promise<void>) {
   return pending;
 }
 function drawFormula() {
-  const formula = nav.current?.formula || '';
+  const branch=currentBranch();
+  const formula = branch?.trace.formula || '';
   const node = byId('formula');
   node.replaceChildren();
   const parts = [];
-  if (tree && highlighted) {
-    for (const row of referenceRows(tree)) if (row.part && isHighlighted(row)) parts.push(row.part);
+  if (branch && highlighted) {
+    for (const row of branch.references) if (row.part && isHighlighted(row)) parts.push(row.part);
     parts.sort((a,b)=>a.start-b.start);
-  } else if (selected?.part) parts.push(selected.part);
+  } else if (selected?.part && selected!==branch?.root) parts.push(selected.part);
   let from=0;
   for (const part of parts) {
     const mark = document.createElement('mark');
@@ -59,24 +77,19 @@ function drawFormula() {
     node.append(formula.slice(from,part.start),mark);
     from=part.end;
   }
-  node.append(formula ? formula.slice(from) : nav.current?.value || '');
+  node.append(formula ? formula.slice(from) : branch?.trace.value || '');
   const mark=node.querySelector('mark');
   if (mark) node.scrollTop=mark.getBoundingClientRect().top-node.getBoundingClientRect().top+node.scrollTop-4;
   else node.scrollTop=0;
 }
 function tintSelection() {
-  if (openedAt && previewed && !closing) tint?.show(previewed,tree?.ref);
+  if (openedAt && previewed && !closing) tint?.show(previewed,currentBranch()?.root.ref);
   else tint?.clear();
 }
-function render(focus:boolean) {
-  if (!tree) return;
-  flat=[];
-  function visit(row:TreeRow,depth:number,parent?:TreeRow) {
-    flat.push({row,depth,parent});
-    if (!collapsed.has(row)) row.children?.forEach(child=>visit(child,depth+1,row));
-  }
-  if (inTree()) visit(tree,0);
-  else flat = [{row:tree,depth:0}, ...referenceRows(tree).map(row=>({row,depth:1,parent:tree}))];
+function render(focus:boolean,revealChildren=false) {
+  if (!outline || !tree) return;
+  flat=outline.visible(inTree());
+  if (!selectedEntry()) selected=tree;
   treeSwitch().disabled = nav.mode !== 'inputs';
   byId('scroll').dataset.direction = nav.mode;
   byId('scroll').dataset.tree = String(inTree());
@@ -88,18 +101,30 @@ function render(focus:boolean) {
   byId('pages').hidden=flat.length<=pageSize;
   button('prev-page').disabled=pageStart===0;
   button('next-page').disabled=pageStart+pageSize>=flat.length;
-  for (const {row,depth} of flat.slice(pageStart,pageStart+pageSize)) {
+  for (const {row,depth,expandable,expanded,circular} of flat.slice(pageStart,pageStart+pageSize)) {
     const tr=document.createElement('tr');
     tr.tabIndex=row===selected ? 0 : -1;
     tr.setAttribute('aria-current',String(row===selected));
+    tr.setAttribute('aria-level',String(depth+1));
+    tr.setAttribute('aria-selected',String(row===selected));
+    if (expandable) tr.setAttribute('aria-expanded',String(expanded));
     if (row===tree) tr.classList.add('source');
     if (row===selected) target=tr;
     const cell=tr.insertCell();
-    cell.style.paddingLeft=(4+depth*12)+'px';
+    cell.style.paddingLeft=(3+Math.min(depth,10)*11)+'px';
     const twist=document.createElement('span'); twist.className='twisty';
-    if (inTree() && row.children?.length) {
-      twist.textContent=collapsed.has(row)?'▸':'▾';
-      twist.onclick=e=>{e.stopPropagation();void queue(async()=>{ await preview(row); toggle(row); });};
+    twist.setAttribute('aria-hidden','true');
+    if (expandable) {
+      twist.textContent=expanded?'▾':'▸';
+      twist.title=expanded?'Collapse (Left)':'Expand (Right)';
+      twist.onclick=e=>{e.stopPropagation();void queue(async()=>{
+        if (row!==selected || highlighted) await preview(row);
+        await toggle(row);
+      });};
+      twist.ondblclick=e=>e.stopPropagation();
+    } else if (circular) {
+      twist.textContent='↩';
+      twist.title='Already on this path';
     }
     cell.append(twist,!inTree() && row.ref ? row.ref.address : row.title);
     for (const field of [row.info,row.value,row.location]) tr.insertCell().textContent=field || '';
@@ -107,34 +132,39 @@ function render(focus:boolean) {
     tr.ondblclick=()=>void queue(()=>drill(row,nav.mode));
     body.append(tr);
   }
-  if (focus && target) focusRow(target);
-  button('back').disabled=!nav.canGoBack;
   button('inputs').setAttribute('aria-pressed',String(nav.mode==='inputs'));
   button('dependents').setAttribute('aria-pressed',String(nav.mode==='dependents'));
-  button('highlight').disabled=!nav.current?.related.length;
   describeStep();
   drawFormula();
+  if (focus && target) focusRow(target,revealChildren);
   tintSelection();
 }
-function setTrace(focus=true) {
+async function setTrace(focus=true,prior?:View) {
   if (!nav.current) return;
   highlighted=undefined;
-  tree=traceTree(nav.current,nav.mode);
+  outline=prior?.outline || new TraceOutline(nav.current,nav.mode);
+  tree=outline.root;
+  if (!prior) await loadReferenceValues(outline.loaded(tree)!.references);
   previewed=tree.ref;
-  selected=tree; collapsed=new Set();
-  showTraceCount();
+  selected=prior?.selected || tree;
   render(focus);
+  showTraceCount();
 }
 function showTraceCount() {
-  const count = nav.current?.total || 0;
-  byId('status').textContent=count ? count+' direct reference '+(count===1?'area.':'areas.')
-    : 'Excel found no direct '+nav.mode+' in this workbook.';
+  const count = currentBranch()?.references.length || 0;
+  byId('status').textContent=count ? count+' direct '+(nav.mode==='inputs'?'precedent':'dependent')+
+    (count===1?'':'s')+' · → expand · ← collapse'
+    : 'Excel found no direct '+(nav.mode==='inputs'?'precedents':'dependents')+' for this selection.';
 }
 function isHighlighted(row?:TreeRow) {
-  return !!highlighted && row!==tree && row?.ref?.sheetId===highlighted.sheetId &&
+  return !!highlighted && row?.ref?.sheetId===highlighted.sheetId && highlighted.branch.references.includes(row) &&
     (!highlighted.firstOnly || row.ref.address===highlighted.address);
 }
 function describeStep() {
+  const entry=selectedEntry();
+  const branch=entry?.branch;
+  button('back').disabled=!nav.canGoBack && !entry?.parent;
+  button('highlight').disabled=!branch?.trace.related.length;
   const control = button('highlight');
   control.setAttribute('aria-pressed',String(!!highlighted));
   control.textContent=highlighted ? 'Clear highlight' : 'Highlight refs';
@@ -150,13 +180,13 @@ function describeStep() {
     byId('target-formula').textContent='';
     return;
   }
-  const i = flat.findIndex(item => item.row === selected);
+  const i = selected && branch ? branch.references.indexOf(selected)+1 : 0;
   const label = nav.mode === 'inputs' ? 'Precedent' : 'Dependent';
-  byId('step').textContent = selected === tree
-    ? 'Exploring ' + (tree?.location || '')
-    : (inTree() ? 'Component' : label+' '+i+' of '+(flat.length-1)) +
+  byId('step').textContent = selected === branch?.root
+    ? 'Exploring ' + (selected?.location || '')
+    : (inTree() ? 'Component' : label+' '+i+' of '+branch?.references.length) +
       ' · ' + (selected?.location || selected?.title || '');
-  if (selected === tree || !selected?.ref) byId('target-formula').textContent='';
+  if (selected === branch?.root || !selected?.ref) byId('target-formula').textContent='';
 }
 
 // Excel remembers each sheet's last selection. Before we leave a preview sheet
@@ -165,7 +195,7 @@ async function leaveGroup(next?:CellRef) {
   const group=highlighted;
   highlighted=undefined;
   if (group && group.sheetId!==next?.sheetId && /[:,]/.test(group.address) && await stillSelected(group)) {
-    const first=nav.current?.related.find(area=>area.sheetId===group.sheetId);
+    const first=group.branch.trace.related.find(area=>area.sheetId===group.sheetId);
     if (first) await selectReference(first);
   }
 }
@@ -184,48 +214,53 @@ async function selectionChanged() {
 }
 
 async function toggleHighlight() {
-  if (!tree || !nav.current || !selected) return;
+  const branch=currentBranch();
+  if (!branch || !selected) return;
   if (highlighted) {
     await preview(selected);
     return;
   }
-  const group=sheetHighlight(nav.current,selected.ref || tree.ref,canSelectAreas());
+  const group=sheetHighlight(branch.trace,selected.ref || branch.root.ref,canSelectAreas());
   if (!group) return;
+  tint?.clear();
   await selectReference(group);
-  highlighted=group;
+  highlighted={...group,branch};
   previewed=group;
   byId('status').textContent='H clears the highlight. Esc returns to the source and closes.';
   render(true);
 }
 
 async function preview(row:TreeRow) {
+  const index=flat.findIndex(item=>item.row===row);
+  if (index<0) return;
+  const {branch}=flat[index];
   tint?.clear();
   byId('target-formula').textContent='';
-  showTraceCount();
-  const target=row.ref || tree?.ref;
+  const target=row.ref || branch.root.ref;
   if (target) {
     try {
       await leaveGroup(target);
       const result=await selectReference(target);
       previewed=target;
-      if (row.ref && (row!==tree || !/[,:]/.test(target.address))) row.value=result.value;
-      if (row.ref && row!==tree && result.formula) {
+      if (row.ref && (row!==branch.root || !/[,:]/.test(target.address))) row.value=result.value;
+      if (row.ref && row!==branch.root && result.formula) {
         byId('target-formula').textContent=(target.address.includes(':')?'First cell: ':'')+result.formula;
       }
     } catch (error) {
       // Keep the list navigable when Excel cannot select a hidden or protected reference.
       previewed=undefined;
       const detail = error instanceof Error ? error.message : String(error);
-      byId('status').textContent='Excel could not select '+(row.location || tree?.location)+'. '+detail;
+      byId('status').textContent='Excel could not select '+(row.location || branch.root.location)+'. '+detail;
     }
   }
   selected=row;
-  const index=flat.findIndex(item=>item.row===row);
+  if (previewed) showTraceCount();
   if (index<pageStart || index>=pageStart+pageSize) { render(true); return; }
   const elements=byId('rows').querySelectorAll('tr');
   flat.slice(pageStart,pageStart+pageSize).forEach(({row:item},i)=>{
     elements[i].tabIndex=item===row ? 0 : -1;
     elements[i].setAttribute('aria-current',String(item===row));
+    elements[i].setAttribute('aria-selected',String(item===row));
     if (item===row) {
       elements[i].cells[2].textContent=row.value || '';
       focusRow(elements[i]);
@@ -235,38 +270,64 @@ async function preview(row:TreeRow) {
   drawFormula();
   tintSelection();
 }
-function toggle(row:TreeRow) {
-  if (collapsed.has(row)) collapsed.delete(row); else collapsed.add(row);
-  render(true);
+async function toggle(row:TreeRow) {
+  if (!outline || row!==selected) return;
+  if (highlighted) await preview(row);
+  const entry=selectedEntry();
+  if (!entry) return;
+  if (entry.circular) {
+    byId('status').textContent='This reference is already on the current path.';
+    return;
+  }
+  if (entry.expanded) {
+    outline.collapse(row);
+    const formula=outline.loaded(row)?.trace.formula;
+    if (formula && row!==tree) byId('target-formula').textContent=formula;
+  } else if (row.ref && !outline.loaded(row)) {
+    // Inspect only this branch. Selecting another cell here would steal
+    // focus from the row and make Up skip the branch we have just opened.
+    byId('status').textContent='Loading '+(nav.mode==='inputs'?'precedents':'dependents')+'…';
+    const trace=await inspect(nav.mode,row.ref,false);
+    await loadReferenceValues(outline.attach(trace,row).references);
+  } else outline.expand(row);
+  render(true,!entry.expanded);
+  if (!selectedEntry()?.expandable && row.ref) {
+    byId('status').textContent='No direct '+(nav.mode==='inputs'?'precedents':'dependents')+' for '+row.location+'.';
+  } else showTraceCount();
 }
 async function drill(row:TreeRow|undefined,mode:Mode) {
   if (!row?.ref) {
-    if (row?.children?.length) toggle(row);
+    if (row?.children?.length) await toggle(row);
     return;
   }
   const ref={sheetId:row.ref.sheetId,address:row.ref.address};
   await leaveGroup(ref);
-  await nav.jump(ref,mode);
-  setTrace();
+  await nav.jump(ref,mode,outline && {outline,selected:row});
+  await setTrace();
 }
 async function fromSheet(mode:Mode) {
   if (highlighted && selected && await stillSelected(highlighted)) await preview(selected);
-  await nav.refresh(mode);
+  await nav.refresh(mode,true);
   openedAt=nav.current && {sheetId:nav.current.sheetId,address:nav.current.address};
   await Office.addin.showAsTaskpane();
   closedRoot=undefined;
-  setTrace();
+  await setTrace();
 }
-async function back(resumeStep = false) {
+async function back() {
   if (closedRoot) {
     await selectReference(closedRoot); closedRoot=undefined; return;
   }
-  if (nav.canGoBack) {
+  const parent=selectedEntry()?.parent;
+  if (parent) {
+    await preview(parent);
+  } else if (nav.canGoBack) {
     await leaveGroup();
-    const via = await nav.back(!resumeStep);
-    setTrace(!resumeStep);
-    if (resumeStep && tree) {
-      const prior = flat.find(({row})=>row !== tree && row.ref?.sheetId === via?.sheetId &&
+    const priorView=nav.previousView;
+    const via = await nav.back(false);
+    await setTrace(false,priorView);
+    if (tree) {
+      const prior = flat.find(({row})=>row===priorView?.selected) ||
+        flat.find(({row})=>row !== tree && row.ref?.sheetId === via?.sheetId &&
         row.ref?.address === via?.address);
       await preview(prior?.row || tree);
     }
@@ -288,7 +349,7 @@ async function close(restore:boolean, hostClosed=false) {
       try { await leaveGroup(source); } finally { await selectReference(source); }
     } else if (!restore && group) {
       // Enter should never strand the user with an accidental multi-selection.
-      const target=selected!==tree && selected?.ref?.sheetId===group.sheetId ? selected.ref :
+      const target=selected!==group.branch.root && selected?.ref?.sheetId===group.sheetId ? selected.ref :
         {sheetId:group.sheetId,address:group.address.split(',')[0]};
       await selectReference(target);
     }
@@ -314,18 +375,15 @@ async function mapSheet() {
 function move(key:string) {
   const i=flat.findIndex(x=>x.row===selected);
   if (i<0) return;
-  const {row,parent}=flat[i];
-  if (!inTree()) {
-    if (key==='ArrowLeft') return nav.canGoBack ? back(true) : tree && preview(tree);
-    if (key==='ArrowRight') {
-      if (row === tree) return flat[1] && preview(flat[1].row);
-      return drill(row,nav.mode);
-    }
+  const {row,parent,expanded}=flat[i];
+  if ((key==='ArrowLeft' || key==='ArrowUp') && !parent && nav.canGoBack) return back();
+  if (key==='ArrowLeft') {
+    if (expanded) return toggle(row);
+    if (parent) return preview(parent);
+    return;
   }
-  if (key==='ArrowLeft' && row.children?.length && !collapsed.has(row)) { toggle(row); return; }
-  if (key==='ArrowRight' && row.children?.length && collapsed.has(row)) { toggle(row); return; }
-  const next=key==='Home' ? tree : key==='ArrowUp' ? flat[i-1]?.row :
-    key==='ArrowDown' ? flat[i+1]?.row : key==='ArrowLeft' ? parent : row.children?.[0];
+  if (key==='ArrowRight' && !expanded) return toggle(row);
+  const next=key==='Home' ? tree : key==='ArrowUp' ? flat[i-1]?.row : flat[i+1]?.row;
   if (next) return preview(next);
 }
 document.addEventListener('keydown',e=>{
@@ -378,10 +436,11 @@ Office.onReady(async info=>{
   button('prev-page').onclick=()=>void queue(()=>preview(flat[Math.max(0,pageStart-pageSize)].row));
   button('next-page').onclick=()=>void queue(()=>preview(flat[Math.min(flat.length-1,pageStart+pageSize)].row));
   treeSwitch().onchange=()=>void queue(async()=>{
-    if (!tree) return;
-    const keep=selected?.ref;
-    selected=tree;render(false);
-    const match=keep && flat.find(({row})=>row.ref?.sheetId===keep.sheetId && row.ref?.address===keep.address);
+    if (!tree || !outline) return;
+    const keep=selected;
+    const parent=currentBranch()?.root;
+    render(false);
+    const match=flat.find(({row})=>row===keep) || flat.find(({row})=>row===parent);
     await preview(match?.row || tree);
   });
   button('map').onclick=()=>void queue(mapSheet);
@@ -427,10 +486,10 @@ Office.onReady(async info=>{
     };
   }
   async function openFromRibbon() {
-    await nav.refresh('inputs');
+    await nav.refresh('inputs',true);
     closedRoot=undefined;
     openedAt=nav.current && {sheetId:nav.current.sheetId,address:nav.current.address};
-    setTrace();
+    await setTrace();
   }
   if (Office.addin.onVisibilityModeChanged) {
     // The shared runtime stays alive after the native pane or floating window closes.

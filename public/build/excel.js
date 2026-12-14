@@ -114,6 +114,30 @@ export async function inspect(mode, target, selectTarget = true) {
         return trace;
     });
 }
+// Excel often merges two adjacent inputs (e.g. B2+B3) into one returned
+// area. Fetch only the single cells identified by the formula parser, in a
+// single batch. Do not load an entire range just to populate a visible row.
+export async function loadReferenceValues(rows) {
+    const missing = rows.slice(0, 100).filter(row => row.value === undefined && row.ref &&
+        /^\$?[A-Z]+\$?\d+$/i.test(row.ref.address));
+    if (!missing.length)
+        return;
+    try {
+        await Excel.run(async (ctx) => {
+            const cells = missing.map(row => {
+                const { sheetId, address } = row.ref;
+                const cell = ctx.workbook.worksheets.getItem(sheetId).getRange(address);
+                cell.load('text');
+                return cell;
+            });
+            await ctx.sync();
+            cells.forEach((cell, i) => { missing[i].value = cell.text[0][0]; });
+        });
+    }
+    catch {
+        // Selection still retries the value and reports any per-cell access error.
+    }
+}
 export async function selectReference(ref) {
     return Excel.run(async (ctx) => {
         const sheet = ctx.workbook.worksheets.getItem(ref.sheetId);

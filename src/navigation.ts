@@ -1,24 +1,25 @@
 import type { CellRef, Mode, Trace } from './excel.js';
 
-export class Navigator {
+export class Navigator<View=undefined> {
   current?: Trace;
   mode: Mode = 'inputs';
-  private trail: Array<{ cell: CellRef; mode: Mode; via: CellRef }> = [];
+  private trail: Array<{ cell: CellRef; mode: Mode; via: CellRef; view?: View }> = [];
   constructor(private inspect: (mode: Mode, target?: CellRef, selectTarget?: boolean) => Promise<Trace>) {}
   get canGoBack() { return this.trail.length > 0; }
+  get previousView() { return this.trail[this.trail.length-1]?.view; }
 
-  async refresh(mode: Mode) {
+  async refresh(mode: Mode, startNew=false) {
     const next = await this.inspect(mode);
-    if (this.current?.sheetId !== next.sheetId || this.current?.address !== next.address) this.trail = [];
+    if (startNew || this.current?.sheetId !== next.sheetId || this.current?.address !== next.address) this.trail = [];
     this.current = next;
     this.mode = mode;
   }
 
-  async jump(target: CellRef, mode: Mode = this.mode) {
+  async jump(target: CellRef, mode: Mode = this.mode, view?:View) {
     const next = await this.inspect(mode, target);
     if (this.current) {
       const { sheetId, address } = this.current;
-      this.trail.push({ cell: { sheetId, address }, mode: this.mode, via: {sheetId:target.sheetId, address:target.address} });
+      this.trail.push({ cell: { sheetId, address }, mode: this.mode, via: {sheetId:target.sheetId, address:target.address}, view });
       if (this.trail.length > 100) this.trail.shift();
     }
     this.current = next;

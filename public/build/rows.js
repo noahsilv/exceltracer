@@ -83,3 +83,48 @@ export function referenceRows(tree) {
     tree.children?.forEach(visit);
     return rows;
 }
+// Keep Excel's direct links separate from the parser's expression children.
+// A shared input may occur in several branches, each expanded independently.
+// Only ancestors of the current path count as cycles.
+export class TraceOutline {
+    constructor(trace, mode) {
+        this.mode = mode;
+        this.branches = new WeakMap();
+        this.collapsed = new Set();
+        this.root = this.attach(trace).root;
+    }
+    attach(trace, row) {
+        const parsed = traceTree(trace, this.mode);
+        const root = row || parsed;
+        const branch = { root, trace, references: referenceRows(parsed), components: parsed.children || [] };
+        this.branches.set(root, branch);
+        this.collapsed.delete(root);
+        return branch;
+    }
+    loaded(row) { return this.branches.get(row); }
+    collapse(row) { this.collapsed.add(row); }
+    expand(row) { this.collapsed.delete(row); }
+    visible(components) {
+        const entries = [];
+        const path = new Set();
+        const visit = (row, owner, depth, parent) => {
+            const key = row.ref && JSON.stringify([row.ref.sheetId, plain(row.ref.address)]);
+            const circular = !!key && path.has(key);
+            const loaded = this.loaded(row);
+            const children = loaded ? (components ? loaded.components : loaded.references) : row.children;
+            const expandable = !circular && (!!children?.length || (!!row.ref && !loaded));
+            const expanded = expandable && !!children?.length && !this.collapsed.has(row);
+            const branch = expanded && loaded ? loaded : owner;
+            entries.push({ row, depth, parent, branch, expanded, expandable, circular });
+            if (!expanded)
+                return;
+            if (key)
+                path.add(key);
+            children.forEach(child => visit(child, branch, depth + 1, row));
+            if (key)
+                path.delete(key);
+        };
+        visit(this.root, this.loaded(this.root), 0);
+        return entries;
+    }
+}

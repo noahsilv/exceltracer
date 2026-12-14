@@ -28,6 +28,8 @@ const sample = {
   'Map example!E4': [80, '80', []],
   'Map example!B4': [50, '50', []]
 };
+sample['Many links!A1']=[10,'10',[]];
+for(let i=1;i<=103;i++)sample['Many links!B'+i]=['=$A$1','10',['Many links!A1']];
 let empty = false;
 
 function sheet(id) {
@@ -57,20 +59,21 @@ function related(keys) {
 
 function range(key) {
   const [name, address] = key.split('!');
-  const [formula, value, precedents] = sample[key];
+  const adjacent=key==='Cash Flow!B2:B3';
+  const [formula, value, precedents] = sample[adjacent?'Cash Flow!B2':key];
   return {
     worksheet: sheet(name), address: "'" + name + "'!" + address,
     get format() { window.formatAccesses++; throw Error('Trace touched formatting'); },
     get conditionalFormats() { window.formatAccesses++; throw Error('Trace touched rules'); },
-    text: [[value]], formulas: [[formula]], rowCount: 1, columnCount: 1,
-    left: 50, top: 35, width: 45, height: 18, load() {}, getCell: () => range(key),
+    text: [[value]], formulas: [[formula]], rowCount: adjacent?2:1, columnCount: 1,
+    left: 50, top: 35, width: 45, height: 18, load() {}, getCell: () => range(adjacent?'Cash Flow!B2':key),
     select() {
       if (window.activeSheet !== name) throw Error('Wrong sheet active');
       window.active = key;
       document.activeElement?.blur();
       onSelection?.();
     },
-    getDirectPrecedents: () => related(precedents),
+    getDirectPrecedents: () => related(key==='Cash Flow!B4'?['Cash Flow!B2:B3']:precedents),
     getDirectDependents: () => related(Object.keys(sample).filter(k => sample[k][2].includes(key)))
   };
 }

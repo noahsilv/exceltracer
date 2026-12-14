@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { inspect, selectReference, sheetHighlight, stillSelected } from '../public/build/excel.js';
+import { inspect, loadReferenceValues, selectReference, sheetHighlight, stillSelected } from '../public/build/excel.js';
 import { Navigator } from '../public/build/navigation.js';
 
 function mockExcel() {
@@ -134,6 +134,25 @@ test('returning a level remembers which cross-sheet sibling was followed',async(
   assert.equal(nav.current.sheet,'Summary');
   // The pane resumes its preview on Debt without briefly selecting Summary.
   assert.equal(mock.active().worksheet.id,'Debt');
+});
+
+test('prefetch missing single cells in one batch without reading blocks, stale sheets or later pages',async()=>{
+  const mock=mockExcel();
+  const ref=address=>({sheetId:'Debt',address});
+  const list=[{ref:ref('B2')},{ref:ref('B3')},{ref:ref('A1:A100000')},{ref:ref('Z1'),value:'already read'}];
+  while(list.length<100) list.push({});
+  list.push({ref:ref('B4')});
+  const active=mock.active();
+  let batches=0;
+  const run=globalThis.Excel.run;
+  globalThis.Excel.run=fn=>run(ctx=>fn({...ctx,async sync(){batches++;await ctx.sync();}}));
+  await loadReferenceValues(list);
+  assert.deepEqual(list.slice(0,4).map(row=>row.value),['25','75',undefined,'already read']);
+  assert.equal(list[100].value,undefined);
+  assert.equal(batches,1);
+  assert.equal(mock.active(),active);
+  await loadReferenceValues([{ref:{sheetId:'deleted',address:'A1'}}]);
+  assert.equal(mock.active(),active);
 });
 
 test('disjoint trace keeps every source, ignores empty branches and restores the original selection', async () => {

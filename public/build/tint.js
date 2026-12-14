@@ -66,6 +66,10 @@ export class CellTint {
         }
         window.clearTimeout(this.timer);
         const atSource = ref.sheetId === source?.sheetId && ref.address === source.address;
+        if (this.target?.ref !== ref || this.target.source !== source) {
+            this.waitingSince = 0;
+            this.status('starting');
+        }
         this.target = { ref, source, atSource };
         this.refresh(this.target, true);
     }

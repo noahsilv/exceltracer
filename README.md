@@ -4,15 +4,19 @@ Select a cell in Excel and press **Control+Q** to see what feeds it or **Control
 
 | In the explorer | Result |
 | --- | --- |
-| Up / Down or click a row | Preview a reference in the worksheet. The source formula stays visible in the pane. |
-| Right / Left | Follow the reference or return to the previous list at the same row. |
-| H or **Highlight refs** | Select the direct references on the current row’s sheet. Press again to return to that row. |
-| Home | Return to the root of the current level. |
+| Up / Down or click a row | Preview a visible row in the worksheet. Up from the first child returns to its parent, then continues through the earlier rows. |
+| Right | Expand all direct precedents or dependents under the selected row. Right again selects the first child. The other branches stay open. |
+| Left | Collapse an open branch. From a closed row or a leaf, return to its parent. |
+| Double-click a reference | Open a separate list for that cell or block. At its top, Up or Left resumes the original row in the earlier list. |
+| H or **Highlight refs** | Select the current branch’s direct references on the selected row’s sheet. Press again to return to that row. |
+| Home | Return to the top of the current list. |
 | Escape or **Close (Esc)** | Clear the preview, return to the opening selection and close the pane or floating explorer. |
 | Enter | Close and keep the previewed destination. |
 | Control+Shift+M | Toggle the separate, workbook-saved Formula Map on the active sheet. |
 
 See the [feature status and desktop test cases](TESTING.md) for supported workflows and open checks.
+
+**Try the arrows.** On **Summary!B2**, press **Control+Q**, then **Down → Right**. The pane keeps Summary and Debt visible and opens Cash Flow!B4 to show B2 (200) and B3 (50). Press **Down** twice and then **Up** three times to return to Summary!B2. You can also click a row’s triangle to open or close it. Links load one branch at a time. A return arrow marks a circular link back to an ancestor.
 
 ## Run on a Mac
 
@@ -63,7 +67,8 @@ Close the earlier launcher and its sample workbook before starting this build. U
 | On the **Map example** sheet press **Ctrl+Shift+M**. | The revenue formulas in C4 and D4 take the copied-across color. E4 takes the hardcoded-number color. |
 | Press **Ctrl+Shift+M** again. | The original pink fill and bold font on E4 are visible. On a disposable copy, save and reopen with the map on and repeat the removal check. |
 | Select **Summary!B2**, press **Ctrl+Q**, then arrow down through the tree. | DSCR is 1.50x. The references to Cash Flow!B4 and Debt!B4 show 150 and 100. Previewing a reference selects it on the worksheet while the summary formula stays in the pane. |
-| With Debt!B4 selected, press **Right**, **Down**, then **Left**. | Right opens the debt-service inputs, Down previews interest expense, and Left returns to the DSCR list at Debt!B4. |
+| With Debt!B4 selected, press **Right**, **Down**, then **Up**. | Right reveals B2 (25) and B3 (75) beneath the debt-service formula. Down previews interest expense and Up returns to Debt!B4. Left collapses its children. |
+| Select **Cash Flow!B2** and press **Control+Shift+Q**, **Down**, then **Right** three times. | Cash Flow!B4 expands, the next Right moves to Summary!B2, and the last Right expands both B7 dependents. Down twice and Up four times returns to Cash Flow!B2. |
 | Select **Summary!B2** in the grid and press **Ctrl+Shift+Q**, then **Down** twice. | The two dependent formulas are on Cash Flow!B7 and Debt!B7. Each step activates the corresponding sheet and selects B7. Excel supplies the dependent order. |
 | Select **Map example!B6**, press **Ctrl+Q** and enable **Formula tree**. | IF has condition, true and false branches. Left and Right collapse and expand branches. Home selects the current root. Esc returns to the initial selection and closes. Enter closes at the previewed reference. |
 | On **Summary!B2**, press **Ctrl+Q**, Down, Down, Right, Down and Esc. | The pane closes and Excel returns to **Summary!B2**. A second trace starts at the original cell. |

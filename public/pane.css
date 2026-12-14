@@ -10,8 +10,10 @@ table{border-collapse:separate;border-spacing:0;width:100%;font-size:12px;white-
 th{position:sticky;top:0;background:#edf0f4;border-right:1px solid #c9d0d8;font-weight:600;z-index:1} th:nth-child(3),td:nth-child(3){text-align:right}
 tbody tr{cursor:default;} tr.source{background:#e6edf6;font-weight:600} tr.highlighted{background:#fff2ac;color:#142432}
 tbody tr[aria-current=true]{background:#1063ae;color:white} tbody tr:focus{outline:2px solid #173954;outline-offset:-2px}
-#scroll[data-tree=false] .twisty,#scroll[data-tree=false] :is(th,td):nth-child(2){display:none}
-.twisty{display:inline-block;width:14px;text-align:center;cursor:pointer}
+#scroll[data-tree=false] :is(th,td):nth-child(2){display:none}
+.twisty{display:inline-block;width:16px;text-align:center}
+tr[aria-expanded] .twisty{cursor:pointer}
+tr[aria-expanded] .twisty:hover{background:rgba(110,150,180,.22);border-radius:3px}
 #formula{min-height:1.4em;max-height:6em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:5px;background:white;border:1px solid #a2adba}
 mark{background:#fff2ac;color:#142432} p{margin:0;color:#405366} details{font-size:12px} details p{padding:6px 0} #colors{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:4px;margin:6px 0}
 #colors{grid-template-columns:1fr} #colors label{display:flex;gap:6px;align-items:center} input[type=color]{width:30px;height:22px;padding:0;border:1px solid #a2adba}
@@ -20,8 +22,10 @@ main{grid-template-columns:minmax(0,1fr)} #bindings label{display:flex;justify-c
 
 #tree-option{display:flex;align-items:center;gap:4px} #step{font-weight:600;overflow-wrap:anywhere} #scroll[data-direction=dependents] tr[aria-current=true]{background:#197147;color:white} #target-formula{white-space:pre-wrap;overflow-wrap:anywhere;color:#405366;padding:0 6px} #target-formula:empty{display:none}
 @media (max-height:340px) {
-  main{padding:5px;gap:4px} button{padding:2px 7px} #formula{max-height:3em;padding:3px}
-  th,td{padding:2px 4px} #scroll{height:clamp(85px,39vh,125px)}
+  main{padding:4px;gap:3px} button{padding:1px 6px} #formula{max-height:3em;padding:2px}
+  th,td{padding:1px 4px} #scroll{height:clamp(76px,36vh,120px)}
+  #target-formula{font-size:12px;max-height:2.8em;overflow:auto}
+  nav{padding-inline-end:24px}
 }
 @media (max-width:320px) {
   nav button{padding-inline:4px;font-size:12px} #tree-option{font-size:12px}
