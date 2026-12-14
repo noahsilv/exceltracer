@@ -109,7 +109,11 @@ try {
   assert.equal(await page.evaluate(()=>window.active),'Summary!B2');
 
   async function closedAt(address) {
-    await page.waitForFunction(target=>!window.visible && window.active===target,address);
+    // The native X hides the pane before its asynchronous close handler runs.
+    // Excel exposes the restored selection before the last sync completes.
+    // Wait for the pane's own cleanup signal as well as the host state.
+    await page.waitForFunction(target=>!window.visible && window.active===target &&
+      document.querySelector('#highlight').getAttribute('aria-pressed')==='false',address);
     assert.equal(await page.locator('#highlight').getAttribute('aria-pressed'),'false');
     assert.equal(await page.locator('#rows .highlighted').count(),0);
     assert.equal(await page.locator('#tint').getAttribute('data-mode'),'off');
