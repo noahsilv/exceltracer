@@ -18,7 +18,12 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
   const errors=[],opens=[],messages=[];
   const notifications=new EventEmitter();
   const countAction=action=>messages.filter(m=>m===action).length;
-  const focused=()=>countAction('focus');
+  let probe=0;
+  const replies=new Map();
+  let nativeFocusRequests=0;
+  pane.on('request',req=>{
+    if (req.url().endsWith('/panel') && req.postDataJSON()?.op==='focus') nativeFocusRequests++;
+  });
   // Keep these predicates in the host. An async function passed to a
   // browser wait can resolve before the observed action actually arrives.
   function observe(predicate,label) {
@@ -36,13 +41,14 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
       notifications.on('update',check);
     });
   }
-  async function expectFocus(doIt) {
-    const count=focused();
-    // A WebKit 'focus' over the loopback bridge is separate from a state
-    // redraw. Require the actual native focus request for each click.
-    await doIt();
-    await observe(()=>focused()>count,'native focus '+(count+1));
+  async function gridCheck(doIt,ready=true) {
+    if (doIt) await doIt();
+    const id=++probe;
+    relay.input({token,value:JSON.stringify({action:'check-selection',probe:id})});
+    await observe(()=>replies.has(id),'worksheet validation '+id);
     await pending;
+    assert.equal(replies.get(id),ready?'grid-ready':'grid-busy');
+    assert.equal(nativeFocusRequests,0,'a click in Excel must never reactivate the panel');
   }
   const [pageSource,styles,compact,script]=await Promise.all(['window.html','pane.css','window.css','build/dialog.js'].map(publicText));
   const markup='<html><head><meta charset="utf-8"><style>'+styles+compact+'</style></head><body>'+
@@ -53,6 +59,10 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
   await pane.route('https://appsforoffice.microsoft.com/**',r=>r.fulfill({contentType:'text/javascript',body:host}));
   const relay=createPanelBridge(event=>{
     pending=pending.then(async()=>{
+      if (event.action==='grid-ready' || event.action==='grid-busy') {
+        assert.equal(event.token,token);
+        replies.set(Number(event.value),event.action);
+      }
       messages.push(event.action);
       notifications.emit('update');
       if (event.action==='open') {
@@ -144,19 +154,20 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
     await child.keyboard.press('ArrowDown');
     await active('Cash Flow!B7');
     await observe(()=>tinted>0,'tinted cell');
-    await expectFocus(()=>pane.evaluate(()=>window.manualSelection('Debt!B4')));
+    await gridCheck(()=>pane.evaluate(()=>window.manualSelection('Debt!B4')));
     await child.waitForFunction(()=>document.querySelector('#step').textContent.includes('Grid selection'));
-    await expectFocus(()=>pane.evaluate(()=>window.manualSelection('Debt!B3')));
-    await expectFocus(()=>pane.evaluate(()=>window.manualSelection('Cash Flow!B2')));
+    assert.equal(await child.locator('#step').textContent(),'Grid selection · Esc returns');
+    await gridCheck(()=>pane.evaluate(()=>window.manualSelection('Debt!B3')));
+    await gridCheck(()=>pane.evaluate(()=>window.manualSelection('Cash Flow!B2')));
     // Clicking the selected cell can resign the key window without a new
-    // Excel selection event. The native request must still refocus the trace.
-    await expectFocus(()=>relay.input({token,value:'{"action":"check-selection"}'}));
+    // Excel selection event. The reply must enable Escape without a focus request.
+    await gridCheck();
     assert.equal(await pane.evaluate(()=>window.active),'Cash Flow!B2');
     await observe(()=>tinted===0,'cleared tint');
 
     // A cell editor can temporarily reject Excel.run(). Do not steal its
     // keyboard, and do not lose the following successful selection change.
-    const prior=focused(), redraws=countAction('state');
+    const redraws=countAction('state');
     await pane.evaluate(()=>{
       const original=Excel.run;
       Excel.run=async()=>{
@@ -165,12 +176,10 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
         throw Error('Excel is in cell edit mode');
       };
     });
-    relay.input({token,value:'{"action":"check-selection"}'});
+    await gridCheck(undefined,false);
     await pane.waitForFunction(()=>window.editorRejected);
-    await observe(()=>countAction('state')>redraws,'completed busy selection check');
-    await pending;
-    assert.equal(focused(),prior);
-    await expectFocus(()=>pane.evaluate(()=>window.manualSelection('Debt!B2')));
+    assert.equal(countAction('state'),redraws,'readiness checks must not redraw the panel');
+    await gridCheck(()=>pane.evaluate(()=>window.manualSelection('Debt!B2')));
 
     // Hold a read open, issue two rapid worksheet clicks, and verify that
     // one fresh selection check follows the one already in flight.
@@ -185,14 +194,13 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
       window.manualSelection('Cash Flow!B4');
     });
     await pane.waitForFunction(()=>typeof window.releaseRead==='function');
-    const before=focused();
     await pane.evaluate(()=>{
       window.manualSelection('Debt!B3');
       window.manualSelection('Cash Flow!B2');
       window.releaseRead();
     });
     await pane.waitForFunction(()=>window.reads===2);
-    await observe(()=>focused()>=before+2,'two separate in-flight selection reads');
+    await gridCheck();
     assert.equal(await pane.evaluate(()=>window.active),'Cash Flow!B2');
     const closed=child.waitForEvent('close',{timeout:5000});
     await child.keyboard.press('Escape');
@@ -209,10 +217,27 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
     await opened();
     // An immediate click can happen before the first arrow key. The
     // representative selection must never be re-applied over that click.
-    await expectFocus(()=>pane.evaluate(()=>window.manualSelection('Debt!B3')));
+    // A page-directed Escape can pass even when Excel has the keyboard.
+    // Put the WebView in the background and route this close through the
+    // Mac shortcut callback's message instead. No row may reclaim focus.
+    await child.evaluate(()=>{
+      Object.defineProperty(document,'hasFocus',{value:()=>false});
+      window.focusCalls=0;
+      window.focus=()=>{window.focusCalls++;};
+      const focus=HTMLElement.prototype.focus;
+      HTMLElement.prototype.focus=function(...args){
+        window.focusCalls++;
+        return focus.apply(this,args);
+      };
+    });
+    await gridCheck(()=>pane.evaluate(()=>window.manualSelection('Summary!A5')));
     await child.waitForFunction(()=>document.querySelector('#step').textContent.includes('Grid selection'));
+    await gridCheck(()=>pane.evaluate(()=>window.manualSelection('Summary!A6')));
+    assert.equal(await pane.evaluate(()=>window.active),'Summary!A6');
+    assert.equal(await child.evaluate(()=>window.focusCalls),0,'WebView redraw must leave focus in Excel');
     const manual=child.waitForEvent('close',{timeout:5000});
-    await child.keyboard.press('Escape');
+    const previousToken=token;
+    relay.input({token,value:'{"action":"escape"}'});
     await manual;
     await pane.waitForFunction(()=>window.active==='Summary!B2' && !window.visible);
 
@@ -221,6 +246,9 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
     await pane.evaluate(()=>commands.TraceInputs());
     await opened();
     const initialToken=token;
+    assert.notEqual(initialToken,previousToken);
+    relay.input({token:previousToken,value:'{"action":"escape"}'});
+    await gridCheck();
     await child.keyboard.press('Control+Shift+q');
     await child.waitForFunction(()=>document.querySelector('#dependents').getAttribute('aria-pressed')==='true');
     assert.deepEqual(await child.locator('#rows tr td:last-child').allTextContents(),
@@ -244,12 +272,12 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
     await pane.waitForFunction(()=>window.active==='Summary!B2' && !window.visible);
 
     // A click on the active cell need not generate an Excel event. The
-    // native loss-of-focus check must restore keyboard focus on its own.
+    // native readiness check must leave the keyboard with the worksheet.
     await pane.evaluate(()=>commands.TraceInputs());
     await opened();
     await child.keyboard.press('ArrowDown');
     await active('Cash Flow!B4');
-    await expectFocus(()=>relay.input({token,value:'{"action":"check-selection"}'}));
+    await gridCheck();
     assert.equal(await child.locator('#step').textContent(),'Precedent 1 of 2 · Cash Flow!B4');
     const sameCell=child.waitForEvent('close',{timeout:5000});
     await child.keyboard.press('Escape');
@@ -269,9 +297,11 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
     await observe(()=>tinted===0,'cleared tint');
     assert.ok(tintHistory.includes(1));
     assert.equal(opens.length,7);
-    assert.ok(messages.includes('focus'));
+    assert.equal(nativeFocusRequests,0);
+    assert.equal(messages.includes('focus'),false);
+    assert.ok(messages.includes('grid-ready') && messages.includes('grid-busy'));
     assert.deepEqual(errors,[]);
-    console.log('Mac panel passed 580 × 195 layout, local messages, docking, keyboard, immediate and repeated grid Escape, same-cell refocus, fast clicks, busy Excel, Control+Shift+Q, Enter, return shortcut, tint pause, cleanup and workbook switch.');
+    console.log('Mac panel passed 580 × 195 layout, local messages, docking, keyboard, immediate and repeated grid Escape, grid focus retention, same-cell Escape, fast clicks, busy Excel, Control+Shift+Q, Enter, return shortcut, tint pause, cleanup and workbook switch.');
   } finally {
     relay.close();
     await pending;

@@ -17,6 +17,9 @@ window.manualSelection = key => {
   onSelection?.();
 };
 const sample = {
+  // Empty cells used to verify that a worksheet click and Down retain grid focus.
+  'Summary!A5': ['', '', []],
+  'Summary!A6': ['', '', []],
   'Summary!B2': ["='Cash Flow'!B4/Debt!B4", '1.50x', ['Cash Flow!B4', 'Debt!B4']],
   'Cash Flow!B4': ['=B2-B3', '150', ['Cash Flow!B2', 'Cash Flow!B3']],
   'Debt!B4': ['=B2+B3', '100', ['Debt!B2', 'Debt!B3']],

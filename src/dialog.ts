@@ -101,7 +101,7 @@ function draw(model:WindowModel) {
   button('next-page').disabled=!model.next;
   if (active>=0 && (moved || previousActive!==active || document.activeElement===document.body)) {
     const selected=body.rows[active];
-    selected.focus({preventScroll:true});
+    if (!native || document.hasFocus()) selected.focus({preventScroll:true});
     const scroller=element('scroll');
     const bar=scroller.querySelector('thead')!.getBoundingClientRect();
     const rect=selected.getBoundingClientRect();
@@ -150,7 +150,7 @@ window.addEventListener('keyup',key,true);
 function receive(serialized:string) {
     try {
       const model=JSON.parse(serialized);
-      if (model?.kind==='focus') {
+      if (model?.kind==='focus' && !native) {
         window.focus();
         body.querySelector<HTMLElement>('tr[aria-current=true]')?.focus({preventScroll:true});
       } else if (Array.isArray(model?.rows) && model.rows.length<=100 && Array.isArray(model.formula)) {

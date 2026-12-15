@@ -1,5 +1,91 @@
 import AppKit
 import WebKit
+import Carbon.HIToolbox
+
+// Register one named shortcut, never a keyboard monitor. A registration
+// lives only while the trace can use it. The app gets an ID, not key data.
+private final class TraceEscape {
+    private static let signature: OSType = 0x46544553 // FTES
+    private static var serial: UInt32 = 0
+    private var handler: EventHandlerRef?
+    private var shortcut: EventHotKeyRef?
+    private var current: UInt32 = 0
+    var pressed: (() -> Void)?
+    var armed: Bool {
+        #if PANEL_TEST
+        if simulated { return true }
+        #endif
+        return shortcut != nil
+    }
+
+    private static let receive: EventHandlerUPP = { _,event,context in
+        guard let event, let context else { return OSStatus(eventNotHandledErr) }
+        var identifier=EventHotKeyID()
+        let result=GetEventParameter(event,EventParamName(kEventParamDirectObject),
+            EventParamType(typeEventHotKeyID),nil,MemoryLayout<EventHotKeyID>.size,nil,&identifier)
+        guard result == noErr else { return OSStatus(eventNotHandledErr) }
+        let instance=Unmanaged<TraceEscape>.fromOpaque(context).takeUnretainedValue()
+        return instance.accept(identifier) ? noErr : OSStatus(eventNotHandledErr)
+    }
+
+    private func accept(_ id:EventHotKeyID) -> Bool {
+        guard armed, id.signature == Self.signature, id.id == current else { return false }
+        pressed?()
+        return true
+    }
+
+    @discardableResult func arm() -> Bool {
+        precondition(Thread.isMainThread)
+        if armed { return true }
+        if handler == nil {
+            var kind=EventTypeSpec(eventClass:OSType(kEventClassKeyboard),eventKind:UInt32(kEventHotKeyPressed))
+            guard InstallEventHandler(GetApplicationEventTarget(),Self.receive,1,&kind,
+                Unmanaged.passUnretained(self).toOpaque(),&handler)==noErr else { return false }
+        }
+        Self.serial &+= 1
+        current=Self.serial
+        let id=EventHotKeyID(signature:Self.signature,id:current)
+        return RegisterEventHotKey(UInt32(kVK_Escape),0,id,GetApplicationEventTarget(),
+            UInt32(kEventHotKeyNoOptions),&shortcut)==noErr && armed
+    }
+
+    func release() {
+        if let shortcut {
+            self.shortcut=nil
+            UnregisterEventHotKey(shortcut)
+        }
+    }
+
+    func stop() {
+        release()
+        pressed=nil
+        if let handler {
+            RemoveEventHandler(handler)
+            self.handler=nil
+        }
+    }
+
+    deinit { stop() }
+
+    #if PANEL_TEST
+    // Exercise stale/foreign event handling using synthetic identifiers
+    // only. Do not reserve Escape or post a system input event in CI.
+    private var simulated=false
+    static func checkIDs() -> Bool {
+        let item=TraceEscape()
+        let id=EventHotKeyID(signature:signature,id:19)
+        var count=0
+        item.pressed={count+=1}
+        item.current=id.id
+        guard !item.accept(id) else { return false }
+        item.simulated=true
+        guard !item.accept(EventHotKeyID(signature:signature,id:18)),
+              !item.accept(EventHotKeyID(signature:0,id:19)),item.accept(id),count==1 else {return false}
+        item.simulated=false
+        return !item.accept(id) && count==1
+    }
+    #endif
+}
 
 // An ordinary, movable window owned by Formula Trace. Displaying a trace
 // never repositions Excel's windows or asks for Accessibility permissions.
@@ -32,7 +118,6 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
     private var closing=false
     private var displayed=false
     private var otherApp=false
-    private var focusCheck:DispatchWorkItem?
     private var returning=false
     private static var excel:NSRunningApplication? {
         NSRunningApplication.runningApplications(withBundleIdentifier:"com.microsoft.Excel").first
@@ -47,18 +132,23 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
     // The window list exposes bounds and IDs without screen capture.
     // Ignore other owners, titles and content. The frontmost normal Excel
     // window is the workbook that requested this panel.
-    private static func workbook() -> (id:CGWindowID, frame:CGRect)? {
+    private static func workbook() -> (id:CGWindowID, frame:CGRect, blocked:Bool)? {
         guard let pid=excel?.processIdentifier,
               let top=NSScreen.screens.first?.frame.maxY,
               let windows=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] else { return nil }
+        var blocked=false
         for item in windows {
             guard item[kCGWindowOwnerPID as String] as? pid_t == pid,
-                  item[kCGWindowLayer as String] as? Int == 0,
+                  let layer=item[kCGWindowLayer as String] as? Int,
                   let id=item[kCGWindowNumber as String] as? CGWindowID,
                   let bounds=item[kCGWindowBounds as String] as? [String:Any],
-                  let rect=CGRect(dictionaryRepresentation:bounds as CFDictionary),
-                  rect.width>320, rect.height>180 else { continue }
-            return (id,CGRect(x:rect.minX,y:top-rect.maxY,width:rect.width,height:rect.height))
+                  let rect=CGRect(dictionaryRepresentation:bounds as CFDictionary) else { continue }
+            if layer==0 && rect.width>320 && rect.height>180 {
+                return (id,CGRect(x:rect.minX,y:top-rect.maxY,width:rect.width,height:rect.height),blocked)
+            }
+            // A menu, sheet or small Excel dialog can sit above the workbook.
+            if (layer>=NSWindow.Level.popUpMenu.rawValue && rect.width>24 && rect.height>20) ||
+                (layer==0 && rect.width>100 && rect.height>60) { blocked=true }
         }
         return nil
     }
@@ -104,7 +194,7 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
                   let one=a.frame.intersection(target.frame), two=b.frame.intersection(target.frame)
                   return one.width*one.height < two.width*two.height
               }), let html=try? Self.document(root) else { unavailable();return }
-        prepare(target:target,screen:screen,html:html)
+        prepare(target:(target.id,target.frame),screen:screen,html:html)
     }
 
     private func prepare(target:(id:CGWindowID,frame:CGRect),screen:NSScreen,html:String) {
@@ -142,12 +232,22 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
         }
         NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(activation(_:)),
             name:NSWorkspace.didActivateApplicationNotification,object:nil)
+        escapeShortcut.pressed={ [weak self] in self?.onEscape() }
+        let workspace=NSWorkspace.shared.notificationCenter
+        for event in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.willSleepNotification,
+                      NSWorkspace.screensDidSleepNotification] {
+            workspace.addObserver(self,selector:#selector(suspendShortcut(_:)),name:event,object:nil)
+        }
+        for event in [NSWorkspace.sessionDidBecomeActiveNotification, NSWorkspace.didWakeNotification,
+                      NSWorkspace.screensDidWakeNotification] {
+            workspace.addObserver(self,selector:#selector(resumeShortcut(_:)),name:event,object:nil)
+        }
         view.loadHTMLString(html,baseURL:nil)
     }
 
     // A nonactivating panel can have a focused HTML row while the keyboard
     // still belongs to Excel. Take real AppKit focus for this trace only.
-    private func focus() {
+    private func focusOnOpen() {
         guard !closing, !otherApp, let panel, let web else { return }
         checkOwner()
         guard !closing else { return }
@@ -177,29 +277,164 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
         panel.makeFirstResponder(web)
     }
 
-    // Ask the owning runtime to validate selection and readiness after the
-    // native grid has taken focus. A click on the *same* cell does not always
-    // generate onSelectionChanged. Coalesce overlapping activation events.
-    private func requestGridFocus() {
-        focusCheck?.cancel()
-        let work=DispatchWorkItem { [weak self] in
-            guard let self, !self.closing, !self.otherApp, self.displayed,
-                  let panel=self.panel, !panel.isKeyWindow, panel.isVisible,
-                  panel.attachedSheet == nil, NSApp.modalWindow == nil,
-                  let front=NSWorkspace.shared.frontmostApplication else { return }
-            let ourPanel=front.processIdentifier==ProcessInfo.processInfo.processIdentifier &&
-                (NSApp.keyWindow == nil || NSApp.keyWindow === panel)
-            guard front.bundleIdentifier=="com.microsoft.Excel" || ourPanel else { return }
-            self.checkOwner()
-            if !self.closing { self.send(#"{"action":"check-selection"}"#) }
+    private let escapeShortcut=TraceEscape()
+    private var shortcutCheck:DispatchWorkItem?
+    private var probeSerial:UInt32=0
+    private var outstandingProbe:UInt32?
+    private var probeSentAt:TimeInterval=0
+    private var gridValidUntil:TimeInterval=0
+    private var gridExpiry:DispatchWorkItem?
+    private var reportedUnavailable=false
+    private var suspended=false
+
+    enum Destination { case panel, grid, nowhere }
+
+    // Keep the decision separate from event delivery. Recheck the front app
+    // and workbook on each press, even if a notification is still queued.
+    static func destination(visible:Bool, sameWorkbook:Bool, blocked:Bool,
+                            traceInFront:Bool, excelInFront:Bool) -> Destination {
+        guard visible, sameWorkbook, !blocked else { return .nowhere }
+        if traceInFront { return .panel }
+        return excelInFront ? .grid : .nowhere
+    }
+
+    private func destination() -> Destination {
+        guard !closing, !returning, !suspended, !otherApp, displayed,
+              let panel, panel.isVisible, !panel.isMiniaturized, let owner,
+              let front=NSWorkspace.shared.frontmostApplication else { return .nowhere }
+        let own=front.processIdentifier==ProcessInfo.processInfo.processIdentifier
+        let excel=front.bundleIdentifier=="com.microsoft.Excel"
+        guard own || excel, let target=Self.workbook() else { return .nowhere }
+        let blocked=panel.attachedSheet != nil || NSApp.modalWindow != nil ||
+            (own && (!panel.isKeyWindow || NSApp.keyWindow !== panel ||
+                     (panel.firstResponder as? NSTextInputClient)?.hasMarkedText()==true)) ||
+            (excel && target.blocked)
+        return Self.destination(visible:true,sameWorkbook:target.id==owner,blocked:blocked,
+                                traceInFront:own,excelInFront:excel)
+    }
+
+    private func clearLease() {
+        gridExpiry?.cancel()
+        gridExpiry=nil
+        gridValidUntil=0
+    }
+
+    private func clearShortcut() {
+        shortcutCheck?.cancel()
+        shortcutCheck=nil
+        outstandingProbe=nil
+        clearLease()
+        escapeShortcut.release()
+    }
+
+    private func armShortcut() {
+        if !escapeShortcut.arm() && !reportedUnavailable {
+            reportedUnavailable=true
+            send(#"{"action":"shortcut-unavailable"}"#)
         }
-        focusCheck=work
-        DispatchQueue.main.asyncAfter(deadline:.now()+0.09,execute:work)
+    }
+
+    // No event tap, Accessibility permission, global keyboard monitor or
+    // synthetic keystrokes. This one shortcut is released on app/workbook
+    // changes, sleep, busy Excel, expiry, a closed panel or a lost connection.
+    static func eligible(_ target:Destination, at time:TimeInterval, validUntil:TimeInterval) -> Bool {
+        target == .panel || (target == .grid && validUntil>time)
+    }
+
+    private func onEscape() {
+        let target=destination()
+        let now=ProcessInfo.processInfo.systemUptime
+        guard Self.eligible(target,at:now,validUntil:gridValidUntil) else {
+            clearShortcut()
+            return
+        }
+        dismiss()
+    }
+
+    private func scheduleCheck(after delay:Double) {
+        shortcutCheck?.cancel()
+        guard !closing, !returning, displayed, !suspended, !otherApp else { return }
+        let check=DispatchWorkItem { [weak self] in self?.refreshShortcut() }
+        shortcutCheck=check
+        DispatchQueue.main.asyncAfter(deadline:.now()+delay,execute:check)
+    }
+
+    // No focus requests here. Excel owns the mouse and keyboard after a
+    // worksheet click. A short lease prevents a stalled or editing workbook
+    // keeping the shortcut. Only one selection read can be outstanding.
+    private func refreshShortcut() {
+        shortcutCheck?.cancel()
+        shortcutCheck=nil
+        switch destination() {
+        case .panel:
+            outstandingProbe=nil
+            clearLease()
+            armShortcut()
+        case .grid:
+            let now=ProcessInfo.processInfo.systemUptime
+            if now>=gridValidUntil { escapeShortcut.release() }
+            if outstandingProbe == nil || now-probeSentAt>1.0 {
+                probeSerial &+= 1
+                outstandingProbe=probeSerial
+                probeSentAt=now
+                send("{\"action\":\"check-selection\",\"probe\":\(probeSerial)}")
+            }
+            scheduleCheck(after:0.55)
+        case .nowhere:
+            clearShortcut()
+            if !closing, !otherApp, !suspended, panel?.isVisible==true,
+                NSWorkspace.shared.frontmostApplication?.bundleIdentifier=="com.microsoft.Excel" {
+                checkOwner()
+                scheduleCheck(after:0.65)
+            }
+        }
+    }
+
+    private func acceptGridCheck(_ message:HelperMessage) {
+        guard let text=message.value, let id=UInt32(text), let pending=outstandingProbe, id==pending else { return }
+        outstandingProbe=nil
+        let now=ProcessInfo.processInfo.systemUptime
+        guard destination() == .grid, now-probeSentAt<1.0 else { return }
+        clearLease()
+        if message.action=="grid-ready" {
+            // Expiry must unregister the shortcut even between probes. A
+            // canceled callback from a previous lease cannot affect a new one.
+            let deadline=now+1.05
+            gridValidUntil=deadline
+            let expiry=DispatchWorkItem { [weak self] in
+                guard let self, self.gridValidUntil==deadline else { return }
+                self.clearLease()
+                self.escapeShortcut.release()
+            }
+            gridExpiry=expiry
+            DispatchQueue.main.asyncAfter(deadline:.now()+1.05,execute:expiry)
+            armShortcut()
+        } else {
+            escapeShortcut.release()
+        }
+    }
+
+    @objc private func suspendShortcut(_ note:Notification) {
+        suspended=true
+        clearShortcut()
+    }
+
+    @objc private func resumeShortcut(_ note:Notification) {
+        suspended=false
+        scheduleCheck(after:0.2)
+    }
+
+    func windowDidBecomeKey(_ note:Notification) {
+        if !closing && !returning { refreshShortcut() }
+    }
+
+    func windowDidResignKey(_ note:Notification) {
+        clearShortcut()
+        scheduleCheck(after:0.035)
     }
 
     private func hideAndReturn() {
-        focusCheck?.cancel()
-        focusCheck=nil
+        clearShortcut()
         let restore = !returning && !otherApp && displayed && NSApp.isActive &&
             (NSApp.keyWindow===panel || NSApp.keyWindow == nil) && NSApp.modalWindow == nil &&
             NSWorkspace.shared.frontmostApplication?.processIdentifier==ProcessInfo.processInfo.processIdentifier &&
@@ -215,12 +450,15 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
     func receive(_ message:HelperMessage) {
         if closing { return }
         if message.action=="check" { checkOwner();return }
-        let shouldFocus=message.action=="focus"
-        guard shouldFocus || message.action=="state", let web,
-              let data=shouldFocus ? #"{"kind":"focus"}"# : message.value else { return }
-        let first = !displayed
-        displayed=true
-        if (first || shouldFocus) && !otherApp { focus() }
+        if message.action=="grid-ready" || message.action=="grid-busy" {
+            acceptGridCheck(message)
+            return
+        }
+        guard message.action=="state", let web, let data=message.value else { return }
+        if !displayed {
+            displayed=true
+            if !otherApp { focusOnOpen();refreshShortcut() }
+        }
         guard !closing else { return }
         web.callAsyncJavaScript("window.traceReceive(payload)",arguments:["payload":data],in:nil,in:.page) { [weak self] result in
             if case .failure=result { self?.unavailable() }
@@ -242,33 +480,35 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
     func webView(_ webView:WKWebView,didFail navigation:WKNavigation!,withError error:Error) { unavailable() }
     func webView(_ webView:WKWebView,didFailProvisionalNavigation navigation:WKNavigation!,withError error:Error) { unavailable() }
     func windowShouldClose(_ sender:NSWindow) -> Bool { dismiss();return false }
-    func windowDidResignKey(_ notification:Notification) {
-        if !closing && !returning { requestGridFocus() }
-    }
     private func checkOwner() {
         guard !closing, !otherApp, let owner else { return }
         if Self.workbook()?.id != owner {
             closing=true
-            focusCheck?.cancel()
+            clearShortcut()
             panel?.orderOut(nil)
             send(#"{"action":"inactive"}"#)
         }
     }
     @objc private func activation(_ event:Notification) {
         guard !closing, let app=event.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
-        if app.processIdentifier==ProcessInfo.processInfo.processIdentifier { return }
-        if app.bundleIdentifier=="com.microsoft.Excel" {
+        if app.processIdentifier==ProcessInfo.processInfo.processIdentifier {
+            if !otherApp { refreshShortcut() }
+        } else if app.bundleIdentifier=="com.microsoft.Excel" {
+            let returningToExcel=otherApp
             otherApp=false
             checkOwner()
             if !closing && displayed {
-                panel?.orderFront(nil)
-                send(#"{"action":"resume-tint"}"#)
-                requestGridFocus()
+                if returningToExcel {
+                    panel?.orderFront(nil)
+                    send(#"{"action":"resume-tint"}"#)
+                }
+                // Never call activate, makeKey or makeFirstResponder after a grid click.
+                scheduleCheck(after:0.03)
             }
         } else {
             if !otherApp { send(#"{"action":"pause-tint"}"#) }
             otherApp=true
-            focusCheck?.cancel()
+            clearShortcut()
             panel?.orderOut(nil)
         }
     }
@@ -285,6 +525,7 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
     func close() {
         closing=true
         NSWorkspace.shared.notificationCenter.removeObserver(self)
+        escapeShortcut.stop()
         hideAndReturn()
         web?.configuration.userContentController.removeScriptMessageHandler(forName:"formulaTracePanel")
         web?.navigationDelegate=nil
@@ -300,6 +541,18 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
 
     #if PANEL_TEST
     static func checkLayout() -> Bool {
+        guard TraceEscape.checkIDs(),
+              eligible(.panel,at:10,validUntil:0),
+              eligible(.grid,at:9.99,validUntil:10),
+              !eligible(.grid,at:10,validUntil:10),
+              !eligible(.grid,at:10.01,validUntil:10),
+              !eligible(.nowhere,at:9,validUntil:10),
+              destination(visible:true,sameWorkbook:true,blocked:false,traceInFront:true,excelInFront:false) == .panel,
+              destination(visible:true,sameWorkbook:true,blocked:false,traceInFront:false,excelInFront:true) == .grid,
+              destination(visible:false,sameWorkbook:true,blocked:false,traceInFront:true,excelInFront:false) == .nowhere,
+              destination(visible:true,sameWorkbook:false,blocked:false,traceInFront:false,excelInFront:true) == .nowhere,
+              destination(visible:true,sameWorkbook:true,blocked:true,traceInFront:false,excelInFront:true) == .nowhere,
+              destination(visible:true,sameWorkbook:true,blocked:false,traceInFront:false,excelInFront:false) == .nowhere else { return false }
         let size=CGSize(width:580,height:227)
         let screens=[CGRect(x:0,y:60,width:1512,height:890),CGRect(x:-1440,y:-300,width:1440,height:870)]
         for screen in screens {
@@ -361,7 +614,7 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
         window.cancelOperation(nil)
         guard explorer.closing,!window.isVisible,
               messages.filter({$0.contains("escape")}).count==1 else { return false }
-        print("Verified isolated WebKit renderer, local Escape and upper-right placement on primary, offset and clipped displays.")
+        print("Verified isolated WebKit renderer, scoped Escape eligibility, local Escape and upper-right placement on primary, offset and clipped displays.")
         return true
     }
     #endif

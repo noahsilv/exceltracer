@@ -51,7 +51,7 @@ test('native panel rejects cross-origin, malformed, stale and competing sessions
   assert.deepEqual(sent,[]);
   await open();
   assert.equal((await request('open',{token:foreign})).status,409);
-  for (const op of ['events','state','focus','close']) assert.equal((await request(op,{token:foreign})).status,410);
+  for (const op of ['events','state','focus','grid-ready','grid-busy','close']) assert.equal((await request(op,{token:foreign})).status,410);
   assert.equal((await request('state',{model:{...example,rows:Array(101).fill(example.rows[0])}})).status,400);
   assert.equal((await request('state',{model:{...example,rows:[{...example.rows[0],cells:[1,2,3,4]}]}})).status,400);
   assert.equal((await request('state',{model:example})).status,204);
@@ -63,7 +63,7 @@ test('native panel rejects cross-origin, malformed, stale and competing sessions
   const events=await request('events');
   assert.deepEqual(JSON.parse(events.value),[{action:'preview',index:0,revision:1,repeat:false}]);
   assert.equal((await request('close')).status,204);
-  assert.deepEqual(sent.map(x=>x.action),['open','state','focus','close']);
+  assert.deepEqual(sent.map(x=>x.action),['open','state','close']);
   assert.equal((await request('events')).status,410);
 });
 
@@ -108,4 +108,22 @@ test('a crashed pane releases its window and a fresh session can open',async t=>
   assert.deepEqual(sent.map(x=>x.action),['open','close','open','check','close']);
   await open();
   assert.equal((await request('close')).status,204);
+});
+
+test('Mac grid readiness sends bounded probes back to the owner without any refocus command',async t=>{
+  const {request,open,input,sent}=fixture(t);
+  await open();
+  for (const probe of [-1,1.2,0x100000000,'3',null]) {
+    input('check-selection',{probe});
+    assert.equal((await request('grid-ready',{probe})).status,400);
+    assert.equal((await request('grid-busy',{probe})).status,400);
+  }
+  input('check-selection',{probe:14});
+  assert.deepEqual(JSON.parse((await request('events')).value),[{action:'check-selection',repeat:false,probe:14}]);
+  assert.equal((await request('grid-ready',{probe:14})).status,204);
+  assert.equal((await request('focus')).status,204);
+  assert.equal((await request('grid-busy',{probe:15})).status,204);
+  assert.deepEqual(sent.slice(1).map(({action,value})=>[action,value]),[['grid-ready','14'],['grid-busy','15']]);
+  assert.equal((await request('close')).status,204);
+  assert.equal((await request('grid-ready',{probe:14})).status,410);
 });

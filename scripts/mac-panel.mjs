@@ -2,7 +2,7 @@
 // responses to the browser are fixed action names and numeric row indices.
 // Each hidden pane uses a new 128-bit capability for each opening.
 const tokenPattern=/^[a-f0-9]{32}$/;
-const actions=new Set(['check-selection','pause-tint','resume-tint','inactive','escape','enter','sidebar','trace-inputs','trace-users','map',
+const actions=new Set(['check-selection','shortcut-unavailable','pause-tint','resume-tint','inactive','escape','enter','sidebar','trace-inputs','trace-users','map',
   'ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','tree','inputs','dependents',
   'back','list','highlight','prev-page','next-page','preview','toggle','drill']);
 const isToken=token=>typeof token==='string' && tokenPattern.test(token);
@@ -69,6 +69,10 @@ export function createPanelBridge(send,{openWait=4800,pollWait=5000,idle=15000}=
     if (!actions.has(action)) return;
     if (index!==undefined && (!Number.isInteger(index) || index<0 || index>=100 || !Number.isSafeInteger(revision))) return;
     const event={action,repeat:repeat===true};
+    if (action==='check-selection' && item.probe!==undefined) {
+      if (!Number.isInteger(item.probe) || item.probe<0 || item.probe>0xffffffff) return;
+      event.probe=item.probe;
+    }
     if (index!==undefined) Object.assign(event,{index,revision});
     if (action==='escape' || action==='enter' || action==='inactive') session.events=[];
     if (session.events.length<32) session.events.push(event);
@@ -129,7 +133,13 @@ export function createPanelBridge(send,{openWait=4800,pollWait=5000,idle=15000}=
     if (op==='state') {
       if (!validState(model)) return finish(res,400);
       relay(session,'state',JSON.stringify(model));
-    } else if (op==='focus') relay(session,'focus');
+    } else if (op==='grid-ready' || op==='grid-busy') {
+      if (!Number.isInteger(data.probe) || data.probe<0 || data.probe>0xffffffff) return finish(res,400);
+      relay(session,op,String(data.probe));
+    } else if (op==='focus') {
+      // Discard refocus requests from a pane left open during an upgrade.
+      return finish(res,204);
+    }
     else return finish(res,400);
     finish(res,204);
   }

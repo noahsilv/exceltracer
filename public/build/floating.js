@@ -19,9 +19,10 @@ export class TraceWindow {
     get active() { return this.started; }
     get ready() { return this.connected; }
     get native() { return !!this.panel; }
-    focus() {
+    gridReply(probe, ready) { this.panel?.gridReply(probe, ready); }
+    focusDialog() {
         if (this.panel)
-            return this.panel.focus();
+            return;
         try {
             this.dialog?.messageChild('{"kind":"focus"}');
         }

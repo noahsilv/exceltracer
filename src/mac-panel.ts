@@ -15,7 +15,7 @@ export class MacPanel {
   private pending=new Set<AbortController>();
   constructor(private action:(value:WindowAction)=>void,private lost:()=>void) {}
 
-  private async request(op:string,model?:WindowModel) {
+  private async request(op:string,model?:WindowModel,probe?:number) {
     const controller=new AbortController();
     const closing=op==='close';
     if (!closing) this.pending.add(controller);
@@ -24,7 +24,7 @@ export class MacPanel {
       const response=await fetch('/panel',{
         method:'POST',headers:{'Content-Type':'application/json','X-Formula-Trace':'panel-1'},
         credentials:'omit',redirect:'error',cache:'no-store',keepalive:closing,
-        body:JSON.stringify({token:this.token,op,model}),signal:controller.signal
+        body:JSON.stringify({token:this.token,op,model,probe}),signal:controller.signal
       });
       if (!response.ok) throw Error('Local window unavailable');
       return response.status===204 ? [] : await response.json();
@@ -52,8 +52,11 @@ export class MacPanel {
       }
     } catch { this.fail(); }
   }
-  focus() {
-    if (this.alive) void this.request('focus').catch(()=>this.fail());
+  gridReply(probe:number,ready:boolean) {
+    if (!this.alive) return;
+    // A missed response must expire the temporary shortcut. No refocus and
+    // no fallback navigation if the user is switching workbooks or editing.
+    void this.request(ready?'grid-ready':'grid-busy',undefined,probe).catch(()=>{});
   }
   send(model:WindowModel) {
     if (!this.alive) return false;

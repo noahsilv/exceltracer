@@ -30,6 +30,7 @@ let tint:CellTint | undefined;
 const colors = readColors();
 let pending = Promise.resolve();
 let waiting = 0;
+let redrawPending=false;
 const pageSize = 100;
 let pageStart = 0;
 const treeSwitch = () => byId('expression-view') as HTMLInputElement;
@@ -109,7 +110,12 @@ async function showWindow() {
 function windowCommand(item:WindowAction) {
   if (closing || !openedAt || !traceWindow.ready) return;
   const {action,index}=item;
-  if (action==='check-selection' && traceWindow.native) { checkFloatingSelection(true);return; }
+  if (action==='check-selection' && traceWindow.native) { checkFloatingSelection(item.probe);return; }
+  if (action==='shortcut-unavailable' && traceWindow.native) {
+    byId('status').textContent='Escape shortcut unavailable. In the worksheet, press Control+Option+B to return.';
+    syncWindow();
+    return;
+  }
   if (action==='pause-tint' && traceWindow.native) { tint?.clear();return; }
   if (action==='resume-tint' && traceWindow.native) { tintSelection();return; }
   if (action==='inactive' && traceWindow.native) {
@@ -181,11 +187,15 @@ function focusRow(row: HTMLTableRowElement,revealChildren=false) {
   if (rect.top < top) scroll.scrollTop -= Math.ceil(top - rect.top);
   else if (end > bottom) scroll.scrollTop += Math.ceil(end - bottom);
 }
-function queue(task:()=>Promise<void>) {
+function queue(task:()=>Promise<void>,redraw=true) {
+  redrawPending ||= redraw;
   waiting++;
   pending = pending.then(task).catch(error => {
     byId('status').textContent = error instanceof Error ? error.message : String(error);
-  }).finally(()=>{waiting--;if (!waiting) syncWindow();});
+  }).finally(()=>{
+    waiting--;
+    if (!waiting && redrawPending) { redrawPending=false;syncWindow(); }
+  });
   return pending;
 }
 function drawFormula() {
@@ -362,6 +372,7 @@ async function leaveGroup(next?:CellRef,previous=previewed) {
   }
 }
 function manualSelection() {
+  redrawPending=true;
   manualGridSelection=true;
   tint?.clear();
   highlighted=undefined;
@@ -370,36 +381,39 @@ function manualSelection() {
   describeStep();
   drawFormula();
   byId('target-formula').textContent='';
-  byId('step').textContent='Grid selection · Esc returns · Enter keeps';
+  byId('step').textContent=traceWindow.native
+    ? 'Grid selection · Esc returns'
+    : 'Grid selection · Esc returns · Enter keeps';
 }
-// A selection event can arrive during a preview. Check the final selection
-// after pending navigation, including after the first manual click has
-// cleared previewed. Never request focus during an edit or after a switch.
-let selectionCheck:{force:boolean;source:CellRef}|undefined;
-function checkFloatingSelection(force=false) {
+// A worksheet click belongs to Excel. Validate the selection without moving
+// it or making the Mac panel key. The native shortcut has a short lease and
+// only accepts a reply for its own latest check in this window session.
+let selectionCheck:{probe?:number;source:CellRef}|undefined;
+function checkFloatingSelection(probe?:number) {
   if (!traceWindow.ready || movingView || closing || !openedAt) return;
   const source=openedAt;
   if (selectionCheck?.source===source) {
-    selectionCheck.force ||= force;
+    if (probe!==undefined) selectionCheck.probe=probe;
     return;
   }
-  const request=selectionCheck={force,source};
+  const request=selectionCheck={probe,source};
   void queue(async()=>{
-    // At most one check waits behind the current one. If another click
-    // arrives during ctx.sync(), give it a fresh read instead of losing it.
     if (selectionCheck!==request) return;
     selectionCheck=undefined;
     const current=()=>traceWindow.ready && !closing && !movingView && openedAt===source;
     const expected=previewed;
+    if (!current()) return;
     let same:boolean;
-    try {
-      if (!current()) return;
-      same=await stillSelected(expected || source);
-    } catch { return; } // A cell editor or modal sheet owns keyboard input.
+    try { same=await stillSelected(expected || source); }
+    catch {
+      if (current() && request.probe!==undefined) traceWindow.gridReply(request.probe,false);
+      return;
+    }
     if (!current() || previewed!==expected) return;
+    if (request.probe!==undefined) traceWindow.gridReply(request.probe,true);
     if (expected && !same) manualSelection();
-    if (request.force || manualGridSelection) traceWindow.focus();
-  });
+    if (!traceWindow.native && manualGridSelection) traceWindow.focusDialog();
+  },false);
 }
 // Keep a deliberate mouse selection in place until Esc or another command.
 async function selectionChanged() {
@@ -721,7 +735,7 @@ Office.onReady(async info=>{
     indicator.title=mode==='paused'?'Bring Excel to the front and focus the explorer to see cell colors.':'';
     indicator.textContent=mode==='colored'?'Cell color on':mode==='starting'?'Starting cell color…':
       mode==='paused'?'Color paused':mode==='selection'?'Excel selection only':'';
-    if (!waiting) syncWindow();
+    if (!waiting) syncWindow(); else redrawPending=true;
   },floating);
   const popOut=button('pop-out');
   popOut.disabled=!traceWindow.available;

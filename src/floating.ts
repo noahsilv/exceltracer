@@ -11,7 +11,7 @@ export interface WindowModel {
   backDisabled:boolean; highlightDisabled:boolean; page:number; previous:boolean; next:boolean;
   revision:number;
 }
-export interface WindowAction {action:string; index?:number; revision?:number; repeat?:boolean}
+export interface WindowAction {action:string; probe?:number; index?:number; revision?:number; repeat?:boolean}
 const savedKey='formulaTrace.explorerView';
 const origin=location.origin;
 export function windowSize(width:number,height:number) {
@@ -34,8 +34,9 @@ export class TraceWindow {
   get active() { return this.started; }
   get ready() { return this.connected; }
   get native() { return !!this.panel; }
-  focus() {
-    if (this.panel) return this.panel.focus();
+  gridReply(probe:number,ready:boolean) { this.panel?.gridReply(probe,ready); }
+  focusDialog() {
+    if (this.panel) return;
     try { this.dialog?.messageChild('{"kind":"focus"}'); } catch { /* Window closed. */ }
   }
   get available() { return MacPanel.supported || this.canDialog; }

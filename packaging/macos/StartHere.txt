@@ -32,6 +32,11 @@ The setting moves your current trace, keeping the selection and expanded
 rows. Both shortcuts remember the choice when local storage is available.
 The compact Mac window opens at the upper right of Excel. Drag its
 title bar to move it. More contains Back, Highlight refs and Formula tree.
+Click a worksheet cell to keep working in Excel. Press Escape to return
+to the original cell, or click the trace title bar for arrows and Enter.
+For a quick check, open on Summary!B2, click A5 and press Down. Excel
+should move to A6. Escape should close the window and return to B2.
+If Escape is unavailable, finish any cell edit and press Control+Option+B.
 If the Mac window is unavailable, Excel can open a centered Office dialog.
 The right pane remains available if dialogs are blocked.
 
@@ -45,7 +50,7 @@ only if permitted. Use Show manifest to copy the file. Leave other add-ins
 alone. Keep one Formula Trace copy and save your work before restarting Excel.
 
 If the pane was open during an update, choose Add-in options → Reload.
-Look for Formula Trace @VERSION@ under Keyboard shortcuts.
+Look for Formula Trace @VERSION@ and Grid Escape under Keyboard shortcuts.
 
 Local connection and privacy
 

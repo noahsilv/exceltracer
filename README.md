@@ -15,7 +15,7 @@ Select a cell in Excel and press **Control+Q** to see what feeds it or **Control
 | Home | Return to the top of the current list. |
 | Escape or **Close (Esc)** | Clear the preview, return to the opening selection and close the pane or floating explorer. |
 | Control+Option+B on Mac or Ctrl+Alt+B on Windows | Close and return to the source from the worksheet. After Enter, return to the source without reopening the pane. |
-| Enter | Close and keep the previewed destination or the cell you clicked in the worksheet. |
+| Enter in the explorer | Close and keep the previewed destination or the cell you clicked in the worksheet. |
 | Control+Shift+M | Toggle the separate, workbook-saved Formula Map on the active sheet. |
 
 [Install on a Mac](#install-on-a-mac) · [Run on Windows](#run-on-windows) · [Review and test results](TESTING.md)
@@ -31,7 +31,7 @@ Select a cell in Excel and press **Control+Q** to see what feeds it or **Control
 1. Extract the ZIP. Quit any earlier Formula Trace launcher before upgrading. Double-click the `.pkg` and follow Installer. It places `Formula Trace.app` in your home Applications folder. Installation runs no scripts and changes no login, trust or Excel settings.
 2. In Finder choose **Go → Home → Applications**. Open **Formula Trace**. Leave **Open at login** selected if you want automatic startup. Click **Set up for Excel**. Approve **Formula Trace for Excel localhost** only if permitted. If requested, check **System Settings → General → Login Items**.
 3. Follow the [Finder steps](#if-macos-protects-excels-folder) if Excel’s folder is protected and the add-in is missing. Save your work before restarting Excel. Choose **Home → Add-ins → Formula Trace**. Resolve any shortcut conflicts by selecting the Formula Trace action.
-4. Click **Open sample in Excel** to use a disposable copy. In **Summary!B2**, **Control+Q** traces inputs and **Control+Shift+Q** traces dependents. **Escape** closes and returns. If the pane was already open during an update, choose **Add-in options → Reload** and check for version 0.3.0 under **Keyboard shortcuts**.
+4. Click **Open sample in Excel** to use a disposable copy. In **Summary!B2**, **Control+Q** traces inputs and **Control+Shift+Q** traces dependents. **Escape** closes and returns. If the pane was already open during an update, choose **Add-in options → Reload** and check for **Formula Trace 0.3.0** and **Grid Escape** under **Keyboard shortcuts**.
 
 Close the setup window to keep the helper available. Use the function symbol in the menu bar to check the connection, change automatic startup or quit. Quitting stops this session. Reopen the app from Finder to resume before your next login. Starting again reuses the same certificate until expiration, loss of trust or a key-access change. Use **Renew certificate** for an explicit replacement. The certificate is valid for one year, restricted to SSL for localhost and stored for your account. The private key is kept in the login Keychain. No computer-wide root certificate is installed.
 
@@ -47,7 +47,11 @@ Under **Open traces in**, choose **Right pane** (the default) or **Floating wind
 
 The **installed Mac app** opens a 580 × 195 point trace area at the upper right of Excel, with the normal title bar above it. Drag or resize it at any time. Follow a reference without moving the window. On smaller windows, **More** contains Back, Highlight refs and Formula tree. The view buttons stay next to Close.
 
-Clicking a worksheet cell while tracing keeps your manual selection until your next command. When the window shows **Grid selection · Esc returns · Enter keeps**, press **Escape** to return to the opening formula or **Enter** to keep your new selection. The Mac window handles Escape locally. Switching to another app hides the trace and pauses the color. Bring the same workbook forward to resume. If an older pane is still loaded after an update, choose **Add-in options → Reload** in that pane. If Excel is editing a cell, finish or cancel that edit first. **Control+Option+B** returns to the source from the worksheet.
+In the Mac floating window, clicking a worksheet cell clears the tint and leaves the keyboard in Excel. The trace shows **Grid selection · Esc returns**. Use **Escape** to return to the opening formula. Click the window’s title bar to use arrows or **Enter** in the explorer again. The window hides when another app comes forward. Return to the same workbook to resume.
+
+**Quick check in the sample** — Select **Summary!B2**, open the floating trace with **Control+Q** and press **Escape**. Reopen it, click **A5**, press **Down** and then **Escape**. Down should move the worksheet to A6. Both Escapes should close the trace and return to B2. [This sequence passed on a physical Mac keyboard](TESTING.md#evidence-and-release-checks).
+
+The installed app reserves just **Escape** as a temporary macOS shortcut while the panel has focus or the same Excel workbook responds to a selection check. It releases the shortcut when you leave the trace, switch apps or the check expires. Excel can need a moment after a click. If the shortcut is unavailable or Excel is editing, finish the edit and use **Control+Option+B**. The app does not monitor typing or request keyboard access.
 
 The shared Excel runtime handles workbook access. With the compact Mac window selected, the visible page of trace rows, values and formula text passes over the local HTTPS connection to a temporary, nonpersistent WebView inside Formula Trace. The app does not log or save this content. The window returns only navigation actions and row indexes. Switching workbooks ends the previous window session.
 
@@ -125,7 +129,7 @@ Close the earlier launcher and its sample workbook before starting this build. U
 
 Each preview activates its worksheet and selects the cell or block. Desktop builds can scroll an offscreen reference into view. The status line identifies any hidden or protected cells Excel cannot select.
 
-If you click another cell while tracing, Formula Trace clears the tint and leaves that selection in place while it brings the keyboard back to the explorer. **Escape** closes and returns to the opening selection. **Enter** closes and keeps the clicked cell. To keep working in the grid, close the explorer first.
+Clicking a worksheet cell clears the tint and leaves the selection in place. In the right pane and standard Office dialog, the explorer tries to regain keyboard focus. In the installed Mac floating window the worksheet keeps it. Click the title bar to resume navigation. With the explorer focused, **Escape** closes and restores the opening selection, and **Enter** closes at the clicked cell.
 
 **If Escape doesn’t close the pane**, check the version under **Keyboard shortcuts**. For 0.3.0, reload the add-in from its menu or save your work and restart Excel if an older version is open. Check whether a ribbon shortcut utility is using Escape. If Excel keeps keyboard focus, finish editing the cell and press **Control+Option+B** on Mac or **Ctrl+Alt+B** on Windows to close and return. [Excel worksheet shortcuts need a modifier](https://learn.microsoft.com/en-us/office/dev/add-ins/design/keyboard-shortcuts#guidelines-for-custom-key-combinations). To restore a customized shortcut, clear its field under **Keyboard shortcuts** and save.
 
