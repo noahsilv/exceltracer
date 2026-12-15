@@ -4,6 +4,38 @@ The synthetic workbook was tested in Microsoft Excel for Mac 16.115.3. After cho
 
 ## Evidence and release checks
 
+### 0.3.2 Mac title bar
+
+The earlier Mac toolbar used automatic material behind individual controls on a solid title bar. The 0.3.2 build uses a regular AppKit `NSGlassEffectView` across the full title bar on macOS 26 or later, retaining a solid content surface and the standard toolbar fallback. An isolated panel on macOS 27.2 showed a blurred colored synthetic header through the new material in both appearances. A standard title bar stayed gray over the same colors.
+
+All 59 tests passed. The native test checked the toolbar commands, local Escape handling and placement of the glass from the upper window edge to the exact start of the table area at three window sizes. Source and packaged WebKit checks exercised both directions, grid focus and Escape in a simulated Excel host. Package checks verified the Intel and Apple silicon binaries, app contents, sharing ZIP, HTTPS, restart and cleanup. The idle helper sample measured 0.05% of one CPU core and 80.0 MiB RSS over two seconds.
+
+| Locally verified 0.3.2 build | SHA-256 |
+| --- | --- |
+| Universal installer | `f9c77fbc6fd64b2e4229dcc258ec84cb1bfa56032e6e43473442bec82e3b4001` |
+| Sharing ZIP | `4601bf23fe010bd8a46dd6d32d65247c95cdbdf76ca3c177ff870cbb9a302d6f` |
+
+The current-user installation was upgraded from 0.3.1. Its binary matches the extracted installer. The localhost certificate fingerprint remained unchanged. After macOS authorization the installed app served 0.3.2, all four checked files matched the bundled copies, and the non-interactive key reuse check passed. The running app displayed the floating window and the user confirmed the update worked. The physical Escape checks below apply to version 0.3.0.
+
+### 0.3.1 Mac toolbar
+
+On December 15, 2026, all 59 tests passed on macOS 27.2. Both the source and extracted installer passed the WebKit suite. The extracted installer passed the universal binary, ZIP, contents, launch, loopback HTTPS, restart and removal checks. The helper used 0.05% of a CPU core in a two-second idle check, with RSS unchanged at 79.4 MiB. This is a smoke test only.
+
+In a separate packaged WebKit check with synthetic values, the visible row stayed in the viewport on row 100 with a long formula and the minimum window size. The lowest contrast in 11 text samples from the formula strip, table and footer was 7.51 to 1 in light appearance and 6.25 to 1 in dark appearance. These checks exclude the macOS-composited toolbar and workbook cells.
+
+| Locally verified 0.3.1 build | SHA-256 |
+| --- | --- |
+| Universal installer | `4350ccd0e671631fefb56d9aaf7f4c0d84da99291dd7d54d978fb84ea35d0280` |
+| Sharing ZIP | `503c8e9a606932322e5fc711bea86135da5dede4a85fbd85178ea7bf5ad5ba4d` |
+
+The per-user installation was upgraded from 0.3.0 to 0.3.1 without restarting Excel. The installed executable and embedded assets matched the extracted package. After macOS authorization the original localhost certificate still verified, the served pane, dialog and shortcuts matched the installed files, and the read-only startup check passed without prompting. The live floating window exposed both direction controls, the view and actions menus, the reference table, Keep and Return. Keyboard checks for this build used isolated AppKit and WebKit tests. A live physical keyboard retest is still outstanding.
+
+The toolbar test dispatches actions within an offscreen AppKit panel. It checks the direction buttons, enabled and checked menu states, view switching, and delivery of one Escape action. It uses a local, nonpersistent WKWebView with no external scripts. The normal window measures 580 × 232 points including the toolbar on macOS 27.2.
+
+The WebKit integration test uses the packaged window styles and a simulated Excel host. It checks the 580 × 180 content area and the 480 × 160 minimum in light and dark appearance, grouped navigation, both directions, Enter, Escape after a worksheet click, and cleanup. The undocked Office dialog retains its separate tests.
+
+For a physical check use a fresh copy of the sample. Start in Summary!B2. Check both directions, the sidebar and ellipsis menus, the selected formula and values. Reopen the trace, click A5 and press Down, then Escape. Verify A6 was reached and B2 was restored. Completed checks for 0.3.0 below refer to that build.
+
 ### 0.3.0 unsigned Mac preview
 
 The Mac app has its own isolated verification path. `npm run test:pkg` expands the current-user package, checks both binary architectures, app integrity, the installer domain, sharing ZIP and file allowlist, then runs the extracted app’s native entry point with `--diagnose`. This creates a temporary home, uses an in-memory key vault, validates a new localhost leaf with Apple’s certificate verifier and an explicit temporary trust anchor, checks HTML, JavaScript and shortcuts over both loopback addresses, reopens the saved identity and removes it. Neither trust nor login registration is added to the user profile. A separate compile-time test checks the setup window offscreen. With Playwright WebKit installed, use `npm run test:pkg -- --browser` to run the keyboard suite against the extracted app’s own HTTPS helper after a simulated sign-in.

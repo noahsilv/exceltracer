@@ -114,6 +114,7 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
     private let send: (String) -> Void
     private var panel: TracePanel?
     private var web: WKWebView?
+    private var controls: TraceToolbar?
     private var owner: CGWindowID?
     private var closing=false
     private var displayed=false
@@ -174,7 +175,7 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
         guard let start=source.range(of:"<body>"),let end=source.range(of:"</body>"),
               start.upperBound<end.lowerBound else { throw CocoaError(.fileReadCorruptFile) }
         let body=source[start.upperBound..<end.lowerBound]
-        let css=try asset("pane.css")+"\n"+asset("window.css")
+        let css=try asset("mac-window.css")
         let script=try asset("build/dialog.js")
         guard !script.lowercased().contains("</script"), !body.lowercased().contains("<script") else {
             throw CocoaError(.fileReadCorruptFile)
@@ -182,7 +183,7 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
         return """
         <!doctype html><html lang="en"><head><meta charset="utf-8">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-        <title>Formula Trace</title><style>\(css)</style></head><body>
+        <title>Formula Trace</title><style>\(css)</style></head><body data-mac-toolbar>
         \(body)
         <script type="module">\(script)</script></body></html>
         """
@@ -203,7 +204,7 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
         config.websiteDataStore = .nonPersistent()
         config.preferences.javaScriptCanOpenWindowsAutomatically=false
         config.userContentController.add(self,name:"formulaTracePanel")
-        let content=CGRect(x:0,y:0,width:580,height:195)
+        let content=CGRect(x:0,y:0,width:580,height:180)
         let view=WKWebView(frame:content,configuration:config)
         view.navigationDelegate=self
         view.allowsBackForwardNavigationGestures=false
@@ -219,8 +220,12 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
         window.level=NSWindow.Level(rawValue:NSWindow.Level.floating.rawValue+1)
         window.becomesKeyOnlyIfNeeded=false
         window.collectionBehavior=[.transient,.fullScreenAuxiliary,.moveToActiveSpace]
-        window.contentMinSize=NSSize(width:480,height:178)
-        window.contentView=view
+        window.contentMinSize=NSSize(width:480,height:160)
+        let bar=TraceToolbar { [weak self] action in self?.toolbarAction(action) }
+        controls=bar
+        bar.install(on:window)
+        window.setContentSize(content.size)
+        TraceToolbar.place(view,in:window)
         window.delegate=self
         window.dismissed={ [weak self] in self?.dismiss() }
         let initial=Self.initialFrame(workbook:target.frame,screen:screen.visibleFrame,outerSize:window.frame.size)
@@ -243,6 +248,17 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
             workspace.addObserver(self,selector:#selector(resumeShortcut(_:)),name:event,object:nil)
         }
         view.loadHTMLString(html,baseURL:nil)
+    }
+
+    // Return focus only after an explicit toolbar click in our own key
+    // window. Never take the keyboard from a user working in Excel.
+    private func toolbarAction(_ action:TraceToolbar.Command) {
+        guard !closing, !returning, let panel, let web else { return }
+        if action == .escape { dismiss();return }
+        if action != .window { send("{\"action\":\"\(action.rawValue)\"}") }
+        if action != .sidebar && panel.isKeyWindow && NSApp.keyWindow === panel {
+            panel.makeFirstResponder(web)
+        }
     }
 
     // A nonactivating panel can have a focused HTML row while the keyboard
@@ -460,8 +476,13 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
             if !otherApp { focusOnOpen();refreshShortcut() }
         }
         guard !closing else { return }
-        web.callAsyncJavaScript("window.traceReceive(payload)",arguments:["payload":data],in:nil,in:.page) { [weak self] result in
-            if case .failure=result { self?.unavailable() }
+        web.callAsyncJavaScript("return window.traceReceive(payload)",arguments:["payload":data],in:nil,in:.page) { [weak self] result in
+            guard let self, !self.closing else { return }
+            switch result {
+            case .success(let value):
+                if let flags=value as? [String:Any] { self.controls?.update(flags) }
+            case .failure: self.unavailable()
+            }
         }
     }
 
@@ -532,6 +553,9 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
         web?.stopLoading()
         panel?.delegate=nil
         panel?.dismissed=nil
+        panel?.toolbar?.delegate=nil
+        panel?.toolbar=nil
+        controls=nil
         panel?.orderOut(nil)
         panel?.contentView=nil
         panel?.close()
@@ -553,7 +577,7 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
               destination(visible:true,sameWorkbook:false,blocked:false,traceInFront:false,excelInFront:true) == .nowhere,
               destination(visible:true,sameWorkbook:true,blocked:true,traceInFront:false,excelInFront:true) == .nowhere,
               destination(visible:true,sameWorkbook:true,blocked:false,traceInFront:false,excelInFront:false) == .nowhere else { return false }
-        let size=CGSize(width:580,height:227)
+        let size=CGSize(width:580,height:232)
         let screens=[CGRect(x:0,y:60,width:1512,height:890),CGRect(x:-1440,y:-300,width:1440,height:870)]
         for screen in screens {
             let excel=screen.insetBy(dx:80,dy:70)
@@ -583,11 +607,43 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
             print("Embedded panel did not become ready")
             return false
         }
-        let model = #"{"revision":1,"rows":[{"cells":["B2","","1.50x","Summary!B2"],"level":1,"expanded":"true","arrow":"▾","active":true,"source":true}],"mode":"inputs","step":"Exploring Summary!B2","status":"Test","formula":[["=<safe>",true]],"tint":"","target":"","tree":false,"backDisabled":true,"list":"Collapse all"}"#
+        guard let controls=explorer.controls,controls.checkControls(in:window),
+              messages.dropFirst().compactMap({ text -> String? in
+                  (try? JSONSerialization.jsonObject(with:Data(text.utf8)) as? [String:String])?["action"]
+              })==["dependents","inputs","back","highlight","tree","sidebar"] else {
+            print("Native toolbar failed its offscreen command check")
+            return false
+        }
+        print("Toolbar commands passed, frame",window.frame.size,"view",view.frame.size)
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *),
+           !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
+           !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
+            guard let root=window.contentView,let glass=root.subviews.first as? NSGlassEffectView,
+                  glass.style == .regular, window.titlebarAppearsTransparent, !window.isOpaque else { return false }
+            let original=window.frame
+            for size in [window.minSize,NSSize(width:720,height:320),original.size] {
+                window.setFrame(NSRect(origin:original.origin,size:size),display:false)
+                root.layoutSubtreeIfNeeded()
+                guard !glass.hasAmbiguousLayout, !view.hasAmbiguousLayout,
+                      abs(view.frame.height-window.contentLayoutRect.height)<1,
+                      abs(glass.frame.minY-view.frame.maxY)<1, glass.frame.height>0,
+                      abs(glass.frame.width-view.frame.width)<1, view.frame.height>=160,
+                      abs(glass.frame.maxY-root.bounds.maxY)<1 else { return false }
+            }
+            print("Regular Liquid Glass verified over the title bar only at minimum, enlarged and default sizes.")
+        } else if window.contentView !== view { return false }
+        #endif
+        let model = #"{"revision":1,"rows":[{"cells":["B2","","1.50x","Summary!B2"],"level":1,"expanded":"true","arrow":"▾","active":true,"source":true}],"mode":"inputs","source":"Summary!B2","step":"Exploring Summary!B2","status":"Test","formula":[["=<safe>",true]],"tint":"","target":"","tree":false,"backDisabled":true,"list":"Collapse all"}"#
         var passed:Bool?
         view.callAsyncJavaScript("""
-            window.traceReceive(payload)
-            return document.querySelector('#rows tr[aria-current=true] td:last-child')?.textContent === 'Summary!B2' &&
+            const flags=window.traceReceive(payload)
+            return flags?.dependents===false && flags.back===false &&
+              document.querySelector('#rows tr[aria-current=true] td:nth-child(3)')?.textContent === 'Summary!B2' &&
+              document.querySelector('#rows tr[aria-current=true] td:last-child')?.textContent === '1.50x' &&
+              document.querySelector('#step')?.textContent === 'Summary!B2' &&
+              !document.querySelector('nav').offsetHeight && document.querySelector('#keep').offsetHeight>0 &&
+              document.querySelector('footer').getBoundingClientRect().bottom<=innerHeight &&
               document.querySelector('mark')?.textContent === '=<safe>' && !document.querySelector('safe') &&
               typeof Office === 'undefined' && !document.querySelector('script[src]') &&
               document.querySelector('#close').getBoundingClientRect().right <= innerWidth

@@ -54,6 +54,8 @@ test('native panel rejects cross-origin, malformed, stale and competing sessions
   for (const op of ['events','state','focus','grid-ready','grid-busy','close']) assert.equal((await request(op,{token:foreign})).status,410);
   assert.equal((await request('state',{model:{...example,rows:Array(101).fill(example.rows[0])}})).status,400);
   assert.equal((await request('state',{model:{...example,rows:[{...example.rows[0],cells:[1,2,3,4]}]}})).status,400);
+  assert.equal((await request('state',{model:{...example,source:{}}})).status,400);
+  assert.equal((await request('state',{model:{...example,source:'S'.repeat(1025)}})).status,400);
   assert.equal((await request('state',{model:example})).status,204);
   assert.equal((await request('focus')).status,204);
   input('escape',{},foreign);

@@ -1,4 +1,4 @@
-# Formula Trace 0.3.0 for Mac
+# Formula Trace 0.3.2 for Mac
 
 ## Why the helper remains local
 
@@ -64,7 +64,7 @@ A larger rewrite could parse formulas or navigate Excel’s auditing arrows. It 
 
 1. Install the candidate on a separate Mac or test account, leaving the previous live installation alone. Check the installer’s current-user destination. Confirm that installation alone has not changed Keychain, Excel or Login Items.
 2. Open Formula Trace, select **Open at login**, run setup, and check **Login Items**. Accept only the expected localhost approval if permitted. Use **Check connection**. For a protected Excel folder, check the Finder path without replacing any unrelated file.
-3. Select the add-in in desktop Excel and test both directions on a disposable copy of the synthetic sample. Check Right, Up, grouped rows, Escape after a worksheet click, Enter, cross-sheet tinting and preformatted cells. Confirm version 0.3.0 in the pane.
+3. Select the add-in in desktop Excel and test both directions on a disposable copy of the synthetic sample. Check Right, Up, grouped rows, Escape after a worksheet click, Enter, cross-sheet tinting and preformatted cells. Confirm version 0.3.2 in the pane.
 4. Quit and reopen the app, then sign out and back in when convenient. Check for a single menu-bar item, one listener on each loopback address, the same certificate fingerprint and no new prompt. Verify that turning off automatic startup persists across a sign-in.
 5. Remove setup and confirm the login item, exact leaf, private key and unchanged app-created manifest are gone. A Finder-installed manifest should remain. Verify a second removal is harmless.
 

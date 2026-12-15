@@ -30,8 +30,12 @@ Control+Shift+Q shows the two B7 dependents. Command+Q quits Excel.
 In the explorer, use Open traces in → Right pane or Floating window.
 The setting moves your current trace, keeping the selection and expanded
 rows. Both shortcuts remember the choice when local storage is available.
-The compact Mac window opens at the upper right of Excel. Drag its
-title bar to move it. More contains Back, Highlight refs and Formula tree.
+The compact Mac window opens at the upper right of Excel. Drag its title
+bar to move it. Use the sidebar icon to switch views. The ellipsis menu
+contains Back, Highlight refs and Formula tree. The floating window uses
+your Mac’s appearance. On macOS 26 or later, move the title bar over a
+colored header to see Liquid Glass. The formula and values stay opaque.
+Your workbook and Excel theme stay unchanged.
 Click a worksheet cell to keep working in Excel. Press Escape to return
 to the original cell, or click the trace title bar for arrows and Enter.
 For a quick check, open on Summary!B2, click A5 and press Down. Excel

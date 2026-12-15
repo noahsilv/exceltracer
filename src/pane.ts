@@ -62,6 +62,7 @@ function syncWindow() {
     marked:tr.classList.contains('highlighted')
   }));
   const sent=traceWindow.send({
+    source:currentBranch()?.root.location?.slice(0,1024),
     step:text('step'),target:text('target-formula'),status:text('status'),tint:text('tint'),
     formula:Array.from(byId('formula').childNodes,node=>[node.textContent || '',node.nodeName==='MARK']),
     rows,mode:nav.mode,tree:inTree(),list:button('list').hidden?'':text('list'),

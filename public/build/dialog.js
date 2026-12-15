@@ -6,6 +6,10 @@ const tree = element('expression-view');
 const body = element('rows');
 const panelHost = window;
 const native = location.protocol === 'about:' ? panelHost.webkit?.messageHandlers?.formulaTracePanel : undefined;
+// A packaged Mac panel supplies its own AppKit toolbar. Keep the portable
+// Office dialog and older native clients usable with the ordinary controls.
+const macToolbar = !!native && document.body.hasAttribute('data-mac-toolbar');
+const cellOrder = macToolbar ? [0, 1, 3, 2] : [0, 1, 2, 3];
 let latest;
 let ready = false, closing = false, previousActive = -1;
 function send(action, index, repeat = false) {
@@ -76,16 +80,30 @@ function draw(model) {
         first.style.paddingLeft = (6 + Math.min(10, row.level - 1) * 13) + 'px';
         first.firstChild.textContent = row.arrow;
         first.lastChild.textContent = row.cells[0];
-        for (let j = 1; j < 4; j++)
-            tr.cells[j].textContent = row.cells[j];
-        for (let j = 0; j < 4; j++)
-            tr.cells[j].title = row.cells[j];
+        for (let j = 0; j < 4; j++) {
+            const field = row.cells[cellOrder[j]];
+            if (j > 0)
+                tr.cells[j].textContent = field;
+            tr.cells[j].title = field;
+        }
     });
     element('scroll').dataset.direction = model.mode;
     element('scroll').dataset.tree = String(model.tree);
-    element('step').textContent = model.step;
+    const step = element('step');
+    step.textContent = macToolbar && !model.highlight && !model.step.startsWith('Grid selection')
+        ? model.source || model.step.replace(/^Exploring /, '') : model.step;
+    step.title = model.step;
     element('target-formula').textContent = model.target;
     element('status').textContent = model.status;
+    if (macToolbar) {
+        element('target-formula').title = model.target;
+        element('status').title = model.status;
+        if (model.target || innerWidth < 540) {
+            const count = model.status.match(/^\d+ direct (?:precedent|dependent)(?: area)?s?(?= · )/);
+            if (count)
+                element('status').textContent = count[0];
+        }
+    }
     element('tint').textContent = model.tint;
     element('tint').dataset.mode = model.tint === 'Cell color on' ? 'colored' : '';
     const formula = element('formula');
@@ -141,6 +159,27 @@ for (const id of ['inputs', 'dependents', 'back', 'list', 'highlight', 'sidebar'
 }
 button('pop-out').onclick = () => body.querySelector('tr[aria-current=true]')?.focus({ preventScroll: true });
 button('close').onclick = () => send('escape');
+if (macToolbar) {
+    const headers = document.querySelector('thead tr');
+    headers.cells[0].textContent = 'Reference';
+    headers.append(headers.cells[2]);
+    document.querySelector('.summary').append(button('list'));
+    const footer = document.querySelector('footer');
+    footer.prepend(element('target-formula'));
+    const keep = document.createElement('button');
+    keep.id = 'keep';
+    keep.onclick = () => send('enter');
+    function shortcut(b, key, name, title) {
+        const cap = document.createElement('kbd');
+        cap.textContent = key;
+        b.replaceChildren(cap, ' ' + name);
+        b.title = title;
+        b.setAttribute('aria-label', title);
+    }
+    shortcut(keep, '↵', 'Keep', 'Keep the selected cell and close (Return)');
+    shortcut(button('close'), 'Esc', 'Return', 'Return to the opening selection and close (Escape)');
+    footer.append(keep, button('close'));
+}
 tree.onchange = () => send('tree');
 function key(e) {
     if (e.metaKey || e.altKey || e.isComposing)
@@ -183,6 +222,11 @@ function receive(serialized) {
         }
         else if (Array.isArray(model?.rows) && model.rows.length <= 100 && Array.isArray(model.formula)) {
             draw(model);
+            if (macToolbar)
+                return {
+                    dependents: model.mode === 'dependents', tree: !!model.tree, highlight: !!model.highlight,
+                    canHighlight: !model.highlightDisabled, back: !model.backDisabled
+                };
         }
     }
     catch {

@@ -16,7 +16,7 @@ const files=[
   'index.html','window.html','window.css','help.html','pane.css','shortcuts.json','icon-16.png','icon-32.png','icon-80.png',
   ...['excel','expression','map','navigation','pane','rows','tint','dialog','floating','mac-panel'].map(name=>'build/'+name+'.js')
 ];
-const copied=['manifest.xml','portable/certificate.cjs','portable/forge-LICENSE.txt',
+const copied=['manifest.xml','public/mac-window.css','portable/certificate.cjs','portable/forge-LICENSE.txt',
   'examples/Debt-Model-Mac.xlsx','scripts/mac-direct.mjs','scripts/mac-identity.mjs','scripts/mac-catalog.mjs','scripts/mac-overlay.mjs','scripts/mac-panel.mjs',
   'scripts/pane-server.mjs',...files.map(file=>'public/'+file)];
 const expected=new Set(['Helpers/node','Helpers/TraceOverlay','MacOS/FormulaTrace','Info.plist',

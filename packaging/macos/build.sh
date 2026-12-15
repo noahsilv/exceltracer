@@ -45,7 +45,7 @@ sample=examples/Debt-Model-Mac.xlsx
   { echo 'Sample changed. Verify the synthetic workbook before packaging.' >&2; exit 1; }
 for file in manifest.xml "$sample" portable/{certificate.cjs,forge-LICENSE.txt} \
   scripts/{mac-direct,mac-catalog,mac-identity,mac-overlay,mac-panel,pane-server}.mjs \
-  public/{index.html,window.html,window.css,help.html,pane.css,shortcuts.json,icon-16.png,icon-32.png,icon-80.png} \
+  public/{index.html,window.html,window.css,mac-window.css,help.html,pane.css,shortcuts.json,icon-16.png,icon-32.png,icon-80.png} \
   public/build/{excel,expression,map,navigation,pane,rows,tint,dialog,floating,mac-panel}.js; do
   [[ -f "$file" && ! -L "$file" ]]
   cp -X "$file" "$resources/$file"
@@ -66,7 +66,7 @@ compile_universal() {
   for arch in arm64 x86_64; do lipo "$output" -verify_arch "$arch"; done
 }
 compile_universal "$contents/Helpers/TraceOverlay" scripts/trace-overlay.swift
-compile_universal "$contents/MacOS/FormulaTrace" "$sourceDir"/{Launcher,LocalHelper,FloatingExplorer}.swift
+compile_universal "$contents/MacOS/FormulaTrace" "$sourceDir"/{Launcher,LocalHelper,FloatingExplorer,TraceToolbar}.swift
 # Ad hoc signatures protect bundle integrity, not publisher identity.
 codesign --force --sign - --timestamp=none "$contents/Helpers/TraceOverlay"
 codesign --force --sign - --timestamp=none "$app"

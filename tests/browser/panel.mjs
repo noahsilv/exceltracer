@@ -50,8 +50,8 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
     assert.equal(replies.get(id),ready?'grid-ready':'grid-busy');
     assert.equal(nativeFocusRequests,0,'a click in Excel must never reactivate the panel');
   }
-  const [pageSource,styles,compact,script]=await Promise.all(['window.html','pane.css','window.css','build/dialog.js'].map(publicText));
-  const markup='<html><head><meta charset="utf-8"><style>'+styles+compact+'</style></head><body>'+
+  const [pageSource,styles,script]=await Promise.all(['window.html','mac-window.css','build/dialog.js'].map(publicText));
+  const markup='<!doctype html><html><head><meta charset="utf-8"><style>'+styles+'</style></head><body data-mac-toolbar>'+
     pageSource.split('<body>')[1].split('</body>')[0]+'<script type="module">'+script+'</script></body></html>';
   let child,token,pending=Promise.resolve();
   const record=page=>page.on('pageerror',e=>errors.push(e.message));
@@ -71,7 +71,7 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
         const win=child=await context.newPage();
         opens.push(win);
         record(win);
-        await win.setViewportSize({width:580,height:195});
+        await win.setViewportSize({width:580,height:180});
         await win.exposeFunction('toPanel',value=>relay.input({token:event.token,value}));
         await win.evaluate(()=>{
           Object.defineProperty(window,'webkit',{value:{messageHandlers:{formulaTracePanel:{
@@ -103,7 +103,7 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
   await once(server,'listening');
   async function active(target) {
     await pane.waitForFunction(key=>window.active===key,target,{timeout:5000});
-    await child.waitForFunction(key=>document.querySelector('#rows tr[aria-current=true] td:last-child')?.textContent===key,target,{timeout:5000});
+    await child.waitForFunction(key=>document.querySelector('#rows tr[aria-current=true] td:nth-child(3)')?.textContent===key,target,{timeout:5000});
   }
   async function opened() {
     await pane.waitForFunction(()=>!window.visible && localStorage.getItem('formulaTrace.explorerView')==='window',undefined,{timeout:6500});
@@ -128,9 +128,23 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
     });
     assert.ok(fit.scrollWidth<=fit.width && fit.controls<32 && fit.lastRow<=fit.tableBottom &&
       fit.closeRight<=fit.width && fit.footer<=fit.height,JSON.stringify(fit));
-    await child.locator('#more').click();
-    assert.ok(await child.locator('#highlight').isVisible());
-    await child.locator('#more').click();
+    assert.ok(!fit.controls,'AppKit owns the toolbar, leaving room for the table');
+    assert.ok(await child.locator('#keep').isVisible());
+    assert.ok(await child.locator('.summary #list').isVisible());
+    const colors=[];
+    for(const scheme of ['dark','light']) {
+      await child.emulateMedia({colorScheme:scheme});
+      await child.setViewportSize({width:480,height:160});
+      colors.push(await child.evaluate(()=>{
+        const s=selector=>document.querySelector(selector).getBoundingClientRect();
+        if (s('#rows tr:last-child').bottom>s('#scroll').bottom || s('footer').bottom>innerHeight ||
+            s('#close').right>innerWidth || document.documentElement.scrollWidth>innerWidth)
+          throw Error('Mac window overflows at its minimum size');
+        return getComputedStyle(document.documentElement).backgroundColor;
+      }));
+    }
+    assert.notEqual(colors[0],colors[1]);
+    await child.setViewportSize({width:580,height:180});
     await child.locator('#rows tr').first().click();
     await child.keyboard.press('ArrowDown');
     await active('Cash Flow!B4');
@@ -140,7 +154,7 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
     await active('Cash Flow!B2');
     await child.keyboard.press('ArrowUp');
     await active('Cash Flow!B4');
-    await child.locator('#sidebar').click();
+    relay.input({token,value:'{"action":"sidebar"}'});
     await pane.waitForFunction(()=>window.visible && localStorage.getItem('formulaTrace.explorerView')==='sidebar');
     assert.equal(await pane.locator('#rows tr').count(),5);
     await pane.keyboard.press('Escape');
@@ -251,9 +265,9 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
     await gridCheck();
     await child.keyboard.press('Control+Shift+q');
     await child.waitForFunction(()=>document.querySelector('#dependents').getAttribute('aria-pressed')==='true');
-    assert.deepEqual(await child.locator('#rows tr td:last-child').allTextContents(),
+    assert.deepEqual(await child.locator('#rows tr td:nth-child(3)').allTextContents(),
       ['Summary!B2','Cash Flow!B7','Debt!B7']);
-    assert.deepEqual(await child.locator('#rows tr td:nth-child(3)').allTextContents(),['1.50x','0.50x','Pass']);
+    assert.deepEqual(await child.locator('#rows tr td:last-child').allTextContents(),['1.50x','0.50x','Pass']);
     await child.keyboard.press('ArrowDown');
     await active('Cash Flow!B7');
     await observe(()=>tinted>0,'dependent highlighted');
@@ -278,7 +292,8 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
     await child.keyboard.press('ArrowDown');
     await active('Cash Flow!B4');
     await gridCheck();
-    assert.equal(await child.locator('#step').textContent(),'Precedent 1 of 2 · Cash Flow!B4');
+    assert.equal(await child.locator('#step').textContent(),'Summary!B2');
+    assert.equal(await child.locator('#step').getAttribute('title'),'Precedent 1 of 2 · Cash Flow!B4');
     const sameCell=child.waitForEvent('close',{timeout:5000});
     await child.keyboard.press('Escape');
     await sameCell;
@@ -301,7 +316,7 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
     assert.equal(messages.includes('focus'),false);
     assert.ok(messages.includes('grid-ready') && messages.includes('grid-busy'));
     assert.deepEqual(errors,[]);
-    console.log('Mac panel passed 580 × 195 layout, local messages, docking, keyboard, immediate and repeated grid Escape, grid focus retention, same-cell Escape, fast clicks, busy Excel, Control+Shift+Q, Enter, return shortcut, tint pause, cleanup and workbook switch.');
+    console.log('Mac panel passed 580 × 180 and 480 × 160 in light and dark, local messages, docking, keyboard, immediate and repeated grid Escape, grid focus retention, same-cell Escape, fast clicks, busy Excel, Control+Shift+Q, Enter, return shortcut, tint pause, cleanup and workbook switch.');
   } finally {
     relay.close();
     await pending;

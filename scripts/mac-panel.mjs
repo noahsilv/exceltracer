@@ -13,6 +13,7 @@ function validState(model) {
       row.cells.every(v=>text(v,1024)) && Number.isInteger(row.level) && row.level>=1 && row.level<4096 &&
       text(row.arrow,4) && [null,'true','false'].includes(row.expanded)) &&
     ['inputs','dependents'].includes(model.mode) && Number.isSafeInteger(model.revision) &&
+    (model.source===undefined || text(model.source,1024)) &&
     ['step','target','status','tint','list'].every(k=>text(model[k],32768)) &&
     Array.isArray(model.formula) && model.formula.length<=32769 &&
     model.formula.every(pair=>Array.isArray(pair) && pair.length===2 && text(pair[0],32768) && typeof pair[1]==='boolean');

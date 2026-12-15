@@ -43,7 +43,7 @@ grep -q 'min="14.0"' "$distribution"
 [[ "$(plutil -extract CFBundleVersion raw "$contents/Info.plist")" == "$version" ]]
 [[ "$(plutil -extract CFBundleIdentifier raw "$contents/Info.plist")" == io.github.noahsilv.formulatrace ]]
 [[ "$(plutil -extract LSUIElement raw "$contents/Info.plist")" == true ]]
-swiftc -D PANEL_TEST packaging/macos/{LocalHelper,Launcher,FloatingExplorer}.swift -o "$scratch/PanelCheck"
+swiftc -D PANEL_TEST packaging/macos/{LocalHelper,Launcher,FloatingExplorer,TraceToolbar}.swift -o "$scratch/PanelCheck"
 "$scratch/PanelCheck"
 codesign --verify --deep --strict --verbose=2 "$app"
 codesign --verify --strict "$contents/Helpers/node"

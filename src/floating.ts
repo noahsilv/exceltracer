@@ -6,7 +6,7 @@ export interface WindowRow {
   source:boolean; group:boolean; marked:boolean; arrow:string;
 }
 export interface WindowModel {
-  step:string; formula:[string,boolean][]; target:string; status:string; tint:string;
+  step:string; source?:string; formula:[string,boolean][]; target:string; status:string; tint:string;
   rows:WindowRow[]; mode:string; tree:boolean; list:string; highlight:boolean;
   backDisabled:boolean; highlightDisabled:boolean; page:number; previous:boolean; next:boolean;
   revision:number;
