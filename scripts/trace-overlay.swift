@@ -25,6 +25,9 @@ private final class Overlay {
     private var panels: [NSPanel] = []
     private var expiration: Double = 0
     private var previousCount = -1
+    // Only the direct install supplies its own launcher PID. The portable
+    // launcher continues to draw exclusively when Excel is in front.
+    private let launcher = CommandLine.arguments.count == 2 ? pid_t(CommandLine.arguments[1]) : nil
 
     func report() {
         let visible = panels.filter { $0.isVisible }.count
@@ -49,8 +52,13 @@ private final class Overlay {
     }
 
     private var canDisplay: Bool {
-        Date().timeIntervalSince1970 * 1000 < expiration &&
-        NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.microsoft.Excel"
+        guard Date().timeIntervalSince1970 * 1000 < expiration,
+              let front=NSWorkspace.shared.frontmostApplication else { return false }
+        if front.bundleIdentifier == "com.microsoft.Excel" { return true }
+        // The compact explorer is now a key window. It must not suppress
+        // the tint underneath it or draw on another app's windows.
+        return launcher != nil && front.processIdentifier == launcher &&
+            front.bundleIdentifier == "io.github.noahsilv.formulatrace"
     }
 
     func expire() {

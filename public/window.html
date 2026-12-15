@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Formula Trace</title>
+  <link rel="stylesheet" href="pane.css">
+  <link rel="stylesheet" href="window.css">
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  <script type="module" src="build/dialog.js"></script>
+</head>
+<body>
+<main aria-label="Formula Trace window">
+  <nav aria-label="Explorer commands">
+    <div class="directions"><button id="inputs" title="Control+Q">Precedents</button><button id="dependents" title="Control+Shift+Q">Dependents</button></div>
+    <button id="list" hidden></button>
+    <div class="tools">
+      <button id="more" aria-controls="tools" aria-expanded="false">More ▾</button>
+      <div id="tools">
+        <button id="back" disabled>Back</button>
+        <button id="highlight" title="H">Highlight refs</button>
+        <label id="tree-option"><input id="expression-view" type="checkbox"> Formula tree</label>
+      </div>
+    </div>
+    <div id="view-setting" role="group" aria-label="Open traces in">
+      <span>Open traces in</span>
+      <div class="view-choices">
+        <button id="sidebar" aria-pressed="false" title="Use the right pane for this and future traces">Right pane</button>
+        <button id="pop-out" aria-pressed="true" title="Use a wide, movable window for this and future traces">Floating window</button>
+      </div>
+    </div>
+    <button id="close" title="Return to the opening selection">Close (Esc)</button>
+  </nav>
+  <section class="summary">
+    <strong id="step">Connecting to Excel…</strong>
+    <code id="formula"></code>
+  </section>
+  <div id="scroll">
+    <table role="treegrid" aria-label="Formula references">
+      <thead><tr><th>Element</th><th>Info</th><th>Value</th><th>Location</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+  <code id="target-formula"></code>
+  <footer>
+    <span id="status" role="status">Waiting for the trace…</span>
+    <span id="tint"></span>
+    <button id="prev-page" hidden>Previous</button><button id="next-page" hidden>Next</button>
+    <span class="hint">↵ Keep cell</span>
+  </footer>
+</main>
+</body>
+</html>

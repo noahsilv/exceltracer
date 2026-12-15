@@ -44,9 +44,9 @@ sample=examples/Debt-Model-Mac.xlsx
 [[ "$(sha256 "$sample")" == 2103d80f5a441bf7b96b063edfcdf60de59754bd56e7f38f192feda950172983 ]] ||
   { echo 'Sample changed. Verify the synthetic workbook before packaging.' >&2; exit 1; }
 for file in manifest.xml "$sample" portable/{certificate.cjs,forge-LICENSE.txt} \
-  scripts/{mac,mac-app,mac-overlay,pane-server}.mjs \
-  public/{index.html,help.html,pane.css,shortcuts.json,icon-16.png,icon-32.png,icon-80.png} \
-  public/build/{excel,expression,map,navigation,pane,rows,tint}.js; do
+  scripts/{mac-direct,mac-catalog,mac-identity,mac-overlay,mac-panel,pane-server}.mjs \
+  public/{index.html,window.html,window.css,help.html,pane.css,shortcuts.json,icon-16.png,icon-32.png,icon-80.png} \
+  public/build/{excel,expression,map,navigation,pane,rows,tint,dialog,floating,mac-panel}.js; do
   [[ -f "$file" && ! -L "$file" ]]
   cp -X "$file" "$resources/$file"
   chmod 644 "$resources/$file"
@@ -57,15 +57,16 @@ swift "$sourceDir/AppIcon.swift" "$work/FormulaTrace.iconset"
 iconutil --convert icns "$work/FormulaTrace.iconset" --output "$resources/FormulaTrace.icns"
 
 compile_universal() {
-  local input="$1" output="$2" arch
+  local output="$1" arch
+  shift
   for arch in arm64 x86_64; do
-    swiftc -O -target "$arch-apple-macosx14.0" "$input" -o "$work/$arch"
+    swiftc -O -target "$arch-apple-macosx14.0" "$@" -o "$work/$arch"
   done
   lipo -create "$work/arm64" "$work/x86_64" -output "$output"
   for arch in arm64 x86_64; do lipo "$output" -verify_arch "$arch"; done
 }
-compile_universal scripts/trace-overlay.swift "$contents/Helpers/TraceOverlay"
-compile_universal "$sourceDir/Launcher.swift" "$contents/MacOS/FormulaTrace"
+compile_universal "$contents/Helpers/TraceOverlay" scripts/trace-overlay.swift
+compile_universal "$contents/MacOS/FormulaTrace" "$sourceDir"/{Launcher,LocalHelper,FloatingExplorer}.swift
 # Ad hoc signatures protect bundle integrity, not publisher identity.
 codesign --force --sign - --timestamp=none "$contents/Helpers/TraceOverlay"
 codesign --force --sign - --timestamp=none "$app"
@@ -84,4 +85,4 @@ sed "s/@VERSION@/$version/g" "$sourceDir/StartHere.txt" > "$work/Start Here.txt"
 (cd "$work" && /usr/bin/zip -q -0 -X "$archive" "Start Here.txt" "$product" "$product.sha256")
 mv "$work/$product" "$work/$product.sha256" "$work/$archive" dist/
 echo "Built dist/$product and dist/$archive"
-echo "Unsigned preview. Run npm run test:pkg before sharing."
+echo "Unsigned preview. Run npm run test:pkg and complete the live checks before sharing."

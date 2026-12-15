@@ -32,3 +32,25 @@ main{grid-template-columns:minmax(0,1fr)} #bindings label{display:flex;justify-c
   nav button{padding-inline:4px;font-size:12px} #tree-option{font-size:12px}
   th,td{padding-inline:3px}
 }
+
+#view-setting,.view-choices {display:flex;align-items:center}
+#view-setting {justify-content:space-between;flex-wrap:wrap;gap:4px 8px;font-size:12px;color:#405366}
+.view-choices button {border-color:#a7b6c6;font:inherit;line-height:1.45;white-space:nowrap;padding:3px 8px;color:#284361}
+.view-choices button:first-child {border-radius:5px 0 0 5px}
+.view-choices button+button {border-radius:0 5px 5px 0;margin-left:-1px}
+.view-choices button[aria-pressed=true],.view-choices button[aria-pressed=true]:hover {background:#244762;color:white;border-color:#244762;position:relative}
+.view-choices button:focus-visible {position:relative;z-index:1;outline-offset:1px}
+.view-choices button:disabled {cursor:default}
+@media(max-width:300px) {.view-choices button {padding-inline:5px}}
+@media (max-width:375px){nav {gap:3px} nav button {font-size:12px;padding-inline:4px}}
+
+
+@media (max-height:340px) {
+  #trace-pane {padding:3px 4px;gap:2px}
+  #trace-pane #view-setting {font-size:11px}
+  #trace-pane .view-choices button {padding:0 6px}
+  #trace-pane #step {font-size:12px}
+  #trace-pane #formula {font-size:12px;padding:1px 4px}
+  #trace-pane #target-formula {font-size:11px;max-height:1.4em}
+  #trace-pane footer button {font-size:12px;padding:1px 6px}
+}

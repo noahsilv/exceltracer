@@ -1,18 +1,66 @@
-import { readFile } from 'node:fs/promises';
-import { once } from 'node:events';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { EventEmitter, once } from 'node:events';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
+import {testWindow} from './dialog.mjs';
+import {testMacPanel} from './panel.mjs';
 import { chromium, webkit } from 'playwright';
 import issuer from '../../portable/certificate.cjs';
 import { createPaneServer } from '../../scripts/pane-server.mjs';
 
 let areas=[];
-const server = createPaneServer(issuer.createIdentity(),{update(frame){
+const events=new EventEmitter();
+const overlay={close(){},update(frame){
   areas=frame.areas;
-  if (!areas.length) server.emit('tint-cleared');
+  if (!areas.length) events.emit('tint-cleared');
   return 200;
-}});
-server.listen(0,'localhost');
-await once(server,'listening');
+}};
+
+// With --packaged the test runs inside the extracted app's bundled Node. Start
+// once in an empty profile, restart silently, then run the same key sequences
+// against the actual loopback helper and the app's own pane assets.
+async function startServer() {
+  if (process.argv[2] !== '--packaged') {
+    const server = createPaneServer(issuer.createIdentity(),overlay);
+    server.listen(0,'localhost');
+    await once(server,'listening');
+    return {port:server.address().port,close:()=>server.close()};
+  }
+  const {serveDirect} = await import(pathToFileURL(join(process.argv[3],'scripts/mac-direct.mjs')));
+  const home=await mkdtemp(join(tmpdir(),'Formula Trace WebKit '));
+  const keys=new Map();
+  let active,approved=false,enrollments=0;
+  const config={port:0,home,overlay,
+    vault(op,hash,key){
+      if (op==='put') keys.set(hash,key);
+      if (op==='get') return keys.get(hash);
+      if (op==='drop') keys.delete(hash);
+    },
+    trust:{
+      approve(){approved=true;enrollments++;},
+      verify(){return approved;},
+      revoke(){approved=false;}
+    }
+  };
+  const close=async()=>{
+    try {
+      active?.close();
+      await serveDirect({...config,operation:'remove'});
+      assert.equal(keys.size,0);
+    } finally { await rm(home,{force:true,recursive:true}); }
+  };
+  try {
+    active=await serveDirect({...config,operation:'setup'});
+    active.close();
+    active=await serveDirect({...config,operation:'start'});
+    assert.equal(enrollments,1);
+    return {port:active.port,close};
+  } catch (error) { await close(); throw error; }
+}
+
+const server=await startServer();
 let browser;
 try {
   browser = process.env.CHROMIUM_EXECUTABLE
@@ -33,7 +81,7 @@ try {
           'Office.addin.showAsTaskpane=async()=>{window.showCount++;hostVisibility(true);};'
       }));
       await fresh.route('**/build/pane.js',async route=>{await promise;await route.continue();});
-      await fresh.goto('https://localhost:'+server.address().port,{waitUntil:'commit'});
+      await fresh.goto('https://localhost:'+server.port,{waitUntil:'commit'});
       await fresh.waitForFunction(id=>!!window.commands?.[id],id,{timeout:3500});
       await fresh.evaluate(id=>{window.firstAction=commands[id]();},id);
       resolve();
@@ -45,7 +93,7 @@ try {
     } finally { resolve();await fresh.close(); }
   }
   await page.route('https://appsforoffice.microsoft.com/**', route=>route.fulfill({contentType:'text/javascript',body:host}));
-  await page.goto('https://localhost:'+server.address().port);
+  await page.goto('https://localhost:'+server.port);
   await page.waitForFunction(()=>window.commands?.TraceInputs && document.querySelectorAll('#rows tr').length===3);
   async function step(key,address) {
     await page.keyboard.press(key);
@@ -139,7 +187,7 @@ try {
     assert.equal(await page.locator('#highlight').getAttribute('aria-pressed'),'false');
     assert.equal(await page.locator('#rows .highlighted').count(),0);
     assert.equal(await page.locator('#tint').getAttribute('data-mode'),'off');
-    if (areas.length) await once(server,'tint-cleared',{signal:AbortSignal.timeout(2000)});
+    if (areas.length) await once(events,'tint-cleared',{signal:AbortSignal.timeout(2000)});
     assert.deepEqual(areas,[]);
   }
   // Expanding a dependent shows every direct use without discarding the
@@ -586,7 +634,9 @@ try {
   await closedAt('Summary!B2');
   assert.deepEqual(errors,[]);
   console.log('Browser trace passed with simulated Office selection and real pane keyboard events.');
+  await testWindow(browser,'https://localhost:'+server.port,host);
+  await testMacPanel(browser,host,process.argv[2]==='--packaged'?process.argv[3]:undefined);
 } finally {
   await browser?.close();
-  server.close();
+  await server.close();
 }

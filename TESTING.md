@@ -4,6 +4,41 @@ The synthetic workbook was tested in Microsoft Excel for Mac 16.115.3. After cho
 
 ## Evidence and release checks
 
+### 0.3.0 unsigned Mac preview
+
+The Mac app has its own isolated verification path. `npm run test:pkg` expands the current-user package, checks both binary architectures, app integrity, the installer domain, sharing ZIP and file allowlist, then runs the extracted app’s native entry point with `--diagnose`. This creates a temporary home, uses an in-memory key vault, validates a new localhost leaf with Apple’s certificate verifier and an explicit temporary trust anchor, checks HTML, JavaScript and shortcuts over both loopback addresses, reopens the saved identity and removes it. Neither trust nor login registration is added to the user profile. A separate compile-time test checks the setup window offscreen. With Playwright WebKit installed, use `npm run test:pkg -- --browser` to run the keyboard suite against the extracted app’s own HTTPS helper after a simulated sign-in.
+
+The lifecycle tests cover a busy IPv4 or IPv6 listener, an invalid host or origin, rollback after a denied approval, revoked trust, clock skew, expiry, inaccessible or mismatched keys, precise cleanup retry, automatic restart without accessing Excel’s folder, unrelated manifests, protected paths and replacement files with the same bytes. They also check shutdown during startup and idle highlight-helper cleanup. The Excel UI regression suite uses a simulated Office host in WebKit. A second WebKit page receives only Office dialog messages. It checks row navigation, expansion, switching between layouts, restoring a saved preference, origin filtering, Escape after a worksheet click, Enter, the window close button and recovery when a dialog cannot open.
+
+**Automated checks.** All 58 unit and integration tests passed locally. The same WebKit trace, Office dialog and Mac panel exercises passed against the extracted app. The 580 × 195 point test verifies the three sample rows, controls, local message channel, keyboard, immediate Escape, repeated clicks in the grid, same-cell focus recovery, rapid clicks during pending reads, rejected reads while editing, Control+Shift+Q, Enter and return, tint pause and cleanup, workbook switch and zero worksheet format access. The AppKit test delivers a local Escape press and release to its own offscreen window, requires one dismissal, passes a synthetic formula containing markup as text, checks its nonpersistent store and tests upper-right placement for primary, offset and partly offscreen windows. The panel bridge rejects invalid origins and stale tokens, bounds its action queue and closes a disconnected session.
+
+**Resource check.** The extracted helper test process used 0.05% of one CPU core during a two-second idle sample, with RSS unchanged at 79.0 MiB. In an isolated run of 80 panel bridge sessions with 100 synthetic rows each, no bridge timers remained at the four checkpoints and the post-collection JavaScript heap stayed between 5.08 and 5.09 MiB. These short checks cover the helper and relay. They cannot rule out leaks in the native windows, WebKit, Excel or macOS.
+
+**Installed build.** The 0.3.0 current-user package ran on macOS 27.2 with Excel 16.115.3 and an existing Finder-installed manifest. The app’s **Check connection** and Apple’s TLS verification accepted the same saved localhost certificate before and after a real app restart. The two listeners were limited to 127.0.0.1 and ::1. The served add-in and shortcuts matched the build. Open at login remained enabled.
+
+**Live Excel checks.** These checks used app-directed keyboard input and disposable copies from **Open sample in Excel**.
+
+| Test | Observed result |
+| --- | --- |
+| Control+Q in the right pane | Summary!B2 showed Cash Flow!B4 (150) and Debt!B4 (100). Escape closed at B2. |
+| Control+Shift+Q in the right pane | The two B7 dependents appeared. After clicking Summary!A5, Escape closed the pane and restored B2. |
+| Switch to Floating window and press Escape before clicking a row | The compact Mac window had a focused row and closed at B2. The next Control+Shift+Q opened a floating trace with Cash Flow!B7 (0.50x) and Debt!B7 (Pass). |
+| Click Summary!A5 and A7 with the floating trace open | The trace showed **Grid selection · Esc returns · Enter keeps**. One Escape returned to Summary!B2. |
+| Down, Right, Down, Up in a floating precedent trace | Cash Flow!B4 opened in place to show B2 and B3. Down selected B2 and Up returned to B4. The trace reported **Cell color on**. |
+| Click Cash Flow!B2, then the preformatted dark-green Cash Flow!B1 | The color indicator cleared on the manual selection. Escape returned across sheets to Summary!B2. |
+
+**Focus and test limits.** On a previous build, Excel could keep the keyboard even when a row looked selected. The corrected version uses a key AppKit panel, handles local Escape and asks Excel to validate focus after grid clicks. A separate Mac test confirmed the panel became active, recovered after two forced focus losses and delivered one dismissal. The live tests target an app, so they cannot establish hardware-key routing for every desktop state. Some background shortcut runs opened a window only briefly. The trace intentionally hides when another app comes forward. If the worksheet keeps focus, **Control+Option+B** closes and returns from the grid. The same-cell, Enter and interrupted-read cases were checked in the automated panel suite.
+
+**Approval and restart.** A changed ad hoc signature required explicit approval to reuse the existing localhost key. The same installed build subsequently passed `--check-startup` and restarted without a new Keychain prompt. The certificate fingerprint stayed the same. A fresh sign-in, clean-account install and removal were not performed on the live Mac. The isolated package suite covers setup, restart and removal. Use the [clean test Mac checklist](MAC-DIRECT.md#release-acceptance-on-a-permitted-test-mac) to repeat those steps with real macOS permissions.
+
+#### Repeat the live Excel test
+
+1. Check the package checksum and install the verified build for the current user. If a signature change requires it, authorize only the existing Formula Trace localhost item. Confirm **Check connection** succeeds. Use a fresh copy from **Open sample in Excel**.
+2. Select **Summary!B2**. Choose **Floating window**, then close and reopen with **Control+Q**. Without clicking the trace, press **Escape**. Confirm the window closes, Excel has keyboard focus, B2 is selected and the temporary color clears.
+3. Open again. Press **Down**, **Right**, **Down**, **Up**. Check the Cash Flow branch, click two different worksheet cells, then press **Escape**. Confirm that Summary!B2 returns with no tint and its original styling. Repeat by clicking the already selected cell once.
+4. Check the two B7 dependents with **Control+Shift+Q**, then **Enter** to keep the destination. **Control+Option+B** returns to B2. Repeat the immediate and worksheet-click Escape cases after switching to **Right pane**.
+5. Verify that switching applications hides the window and does not take focus back. Switch between two disposable sample windows. The first window’s trace must end without reactivating it. Reopen the same signed app normally and check for silent startup and the same certificate.
+
 ### 0.2.1 review
 
 After updating the localhost files, a previously opened workbook still had the earlier pane in memory. **Add-in options → Reload** loaded 0.2.1 without restarting Excel. The version was visible under **Keyboard shortcuts**. The desktop retest confirmed that Escape worked after a worksheet click. A separate Mac ribbon utility was also found to intercept Escape while idle. Check for shortcut conflicts if the pane never receives the key.

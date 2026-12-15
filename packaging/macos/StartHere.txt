@@ -1,41 +1,79 @@
 FORMULA TRACE FOR EXCEL
 Mac preview @VERSION@
 
-Requires macOS 14 or later and Microsoft 365 desktop Excel with add-ins enabled.
-The installer includes a private Node.js runtime and the Mac highlight helper.
-You do not need Xcode, Terminal or a separate Node installation.
+You need macOS 14 or later and Microsoft 365 desktop Excel with developer
+add-ins allowed. Both Mac processor families are supported. The installer
+includes the local runtime, visual highlights and a sample workbook.
 
-Before you install
+This preview is unsigned and has no Apple notarization. Install only if
+your Mac and organization allow it. If blocked, stop and consult IT. A
+checksum can detect a changed download. It cannot identify the publisher.
 
-This is an unsigned preview. It has no Apple Developer ID signature or
-notarization. If your Mac or organization blocks installation, stop and
-consult IT. Follow your organization's policies for Excel add-ins and local
-certificates. The checksum detects file changes and cannot verify a publisher.
+Set up once
 
-1. Extract this ZIP. Quit any older Formula Trace launcher. Save your work
-   before restarting Excel.
-2. Double-click the .pkg. Installer places Formula Trace inside the
-   Applications folder of your home directory for your account.
-3. In Finder, choose Go > Home > Applications. Open Formula Trace, then
-   click Start Formula Trace. If the manifest is already installed, select
-   server-only mode first. Approve the Formula Trace localhost certificate
-   only if permitted. The launcher serves https://localhost:3000.
-4. If Excel's add-in folder is protected, use Copy Excel folder path in
-   the app. In Finder press Shift+Command+G and paste that path. Use Show
-   manifest to copy manifest.xml into that folder. Keep one Formula Trace
-   copy. Leave other add-ins alone. Restart Excel after a new installation.
-5. Click Open sample in Excel. Choose Home > Add-ins > Formula Trace.
-   Select Summary!B2. Control+Q opens precedents. Control+Shift+Q opens
-   dependents. Command+Q quits Excel. Use the arrow keys to follow links.
-6. Escape closes the explorer and returns to the opening cell. Enter
-   keeps a previewed cell or one you clicked instead. If the worksheet
-   keeps focus, finish editing and press Control+Option+B to close and
-   return. H selects a group of references on the current sheet.
-   Tracing preserves cell formatting. The separate Map command adds
-   conditional formatting that can be saved in the workbook.
-7. Keep Formula Trace running while tracing. Click Stop or quit the launcher
-   when finished to remove the session certificate.
+1. Quit any earlier Formula Trace launcher. Double-click the .pkg. In Finder,
+   choose Go → Home → Applications and open Formula Trace.
+2. Leave Open at login selected if you want automatic startup. Click Set up
+   for Excel. Approve “Formula Trace for Excel localhost” only if permitted.
+   If requested, review Formula Trace in System Settings → General → Login
+   Items. Closing the window keeps the helper running in your menu bar.
+3. If Excel’s folder is protected, follow the Finder steps below. Save your
+   work before restarting Excel. In Excel, choose Home → Add-ins → Formula
+   Trace. Resolve any shortcut conflict by choosing the Formula Trace action.
 
-Setup, removal and test results
-https://github.com/noahsilv/exceltracer/blob/main/README.md
-https://github.com/noahsilv/exceltracer/blob/main/TESTING.md
+Try the sample
+
+Click Open sample in Excel. Select Summary!B2 and press Control+Q. Down
+previews Cash Flow!B4 (150) and then Debt!B4 (100). Escape returns to B2.
+Control+Shift+Q shows the two B7 dependents. Command+Q quits Excel.
+
+In the explorer, use Open traces in → Right pane or Floating window.
+The setting moves your current trace, keeping the selection and expanded
+rows. Both shortcuts remember the choice when local storage is available.
+The compact Mac window opens at the upper right of Excel. Drag its
+title bar to move it. More contains Back, Highlight refs and Formula tree.
+If the Mac window is unavailable, Excel can open a centered Office dialog.
+The right pane remains available if dialogs are blocked.
+
+When Excel cannot find the add-in
+
+Choose Formula Trace from the function symbol in the menu bar. Click Check
+connection. Click Copy manifest and open folder, then press Command+V
+in wef only if needed. If the folder is missing, use Copy folder path and
+press Shift+Command+G in Finder. Create wef inside Excel’s Documents folder
+only if permitted. Use Show manifest to copy the file. Leave other add-ins
+alone. Keep one Formula Trace copy and save your work before restarting Excel.
+
+If the pane was open during an update, choose Add-in options → Reload.
+Look for Formula Trace @VERSION@ under Keyboard shortcuts.
+
+Local connection and privacy
+
+The packaged helper serves https://localhost:3000 on this Mac only. Excel
+loads Office.js from Microsoft. No separate hosting account, Terminal, Node
+installation or Xcode is needed. The preview uses a one-year certificate
+restricted to localhost for your user account. The private key is stored in
+your login Keychain. Ordinary starts reuse the key without asking. This app
+does not ask for your saved passwords. macOS can show separate prompts for
+installer, folder, certificate or Login Items permissions.
+
+In Floating window mode, the current page of trace rows and formula text
+passes through the local helper to an in-memory view. The app does not
+save these values or send them to an external host. Right pane mode
+does not need this local transfer.
+
+On an upgrade, macOS may see a different app signature and ask separately
+for key access and approval of the changed application. If the menu bar
+shows a warning, open Formula Trace and choose Authorize saved key. Only
+if you trust this build, choose Always Allow for “Formula Trace for Excel
+localhost key” to let this build reuse just that item. Allow works once.
+Renew certificate is for an expired or missing key or certificate. Renewal
+requires new approval. Never grant broad trust or change security policies.
+
+Remove
+
+Open Formula Trace from the menu bar and choose Remove setup. Check for any
+warnings. This removes the managed login item, key, certificate and unchanged
+manifest created by setup. Remove a Finder copy yourself if needed. Confirm
+its add-in ID is 030c881e-c1db-4256-b653-21a708cec84d before removing it.
+Quit Formula Trace, then move the app to the Trash.

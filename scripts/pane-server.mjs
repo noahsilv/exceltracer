@@ -2,8 +2,8 @@ import https from 'node:https';
 import { readFile } from 'node:fs/promises';
 
 const files = new Map([
-  ['index.html','text/html'], ['help.html','text/html'], ['shortcuts.json','application/json'], ['pane.css','text/css'],
-  ...['excel','navigation','pane','expression','map','rows','tint'].map(name => ['build/' + name + '.js','application/javascript']),
+  ['index.html','text/html'], ['window.html','text/html'], ['window.css','text/css'], ['help.html','text/html'], ['shortcuts.json','application/json'], ['pane.css','text/css'],
+  ...['excel','navigation','pane','expression','map','rows','tint','floating','dialog','mac-panel'].map(name => ['build/' + name + '.js','application/javascript']),
   ...[16,32,80].map(size => ['icon-' + size + '.png','image/png'])
 ]);
 
@@ -25,8 +25,22 @@ async function updateOverlay(request,overlay) {
   } catch { return 400; }
 }
 
-export function createPaneServer(options,overlay) {
+export function createPaneServer(options,overlay,{strictLocal=false,panel}={}) {
   return https.createServer(options, async (request, response) => {
+    if (strictLocal) {
+      if (request.headers.host!=='localhost:'+request.socket.localPort) {
+        response.writeHead(403).end(); return;
+      }
+      if (request.url==='/panel' && panel) {
+        try { await panel.handle(request,response); }
+        catch { if (!response.headersSent) response.writeHead(500); response.end(); }
+        return;
+      }
+      if (request.url!=='/highlight' && !['GET','HEAD'].includes(request.method)) {
+        response.writeHead(405).end(); return;
+      }
+      response.setHeader('X-Content-Type-Options','nosniff');
+    }
     if (request.url==='/highlight') {
       const status=await updateOverlay(request,overlay);
       response.writeHead(status,{'Cache-Control':'no-store'}).end();

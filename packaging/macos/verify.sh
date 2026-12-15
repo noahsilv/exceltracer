@@ -42,10 +42,17 @@ grep -q 'enable_anywhere="false"' "$distribution"
 grep -q 'min="14.0"' "$distribution"
 [[ "$(plutil -extract CFBundleVersion raw "$contents/Info.plist")" == "$version" ]]
 [[ "$(plutil -extract CFBundleIdentifier raw "$contents/Info.plist")" == io.github.noahsilv.formulatrace ]]
+[[ "$(plutil -extract LSUIElement raw "$contents/Info.plist")" == true ]]
+swiftc -D PANEL_TEST packaging/macos/{LocalHelper,Launcher,FloatingExplorer}.swift -o "$scratch/PanelCheck"
+"$scratch/PanelCheck"
 codesign --verify --deep --strict --verbose=2 "$app"
 codesign --verify --strict "$contents/Helpers/node"
 for binary in MacOS/FormulaTrace Helpers/TraceOverlay Helpers/node; do
   for arch in arm64 x86_64; do lipo "$contents/$binary" -verify_arch "$arch"; done
 done
 "$contents/Helpers/node" tests/packaged-mac.mjs "$app"
+if [[ ${1:-} == --browser ]]; then
+  echo "Testing the extracted add-in in headless WebKit after a quiet restart."
+  "$contents/Helpers/node" tests/browser/trace.mjs --packaged "$contents/Resources"
+fi
 echo "Checked $product (per-user, no install scripts, unsigned)."

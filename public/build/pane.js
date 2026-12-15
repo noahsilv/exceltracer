@@ -1,3 +1,4 @@
+import { TraceWindow } from './floating.js';
 import { canSelectAreas, inspect, loadReferenceValues, selectReference, sheetHighlight, stillSelected } from './excel.js';
 import { Navigator } from './navigation.js';
 import { CellTint } from './tint.js';
@@ -31,8 +32,172 @@ const treeSwitch = () => byId('expression-view');
 const inTree = () => nav.mode === 'inputs' && treeSwitch().checked;
 const selectedEntry = () => flat.find(item => item.row === selected);
 const currentBranch = () => selectedEntry()?.branch;
+let revision = 0;
+let movingView = false;
+let sidebarHidden = false;
+const traceWindow = new TraceWindow(windowCommand, () => {
+    if (movingView || closing || !openedAt)
+        return;
+    closing = true;
+    tint?.clear();
+    void queue(() => close(true, true)).finally(() => { closing = false; });
+});
+function floating() { return movingView || traceWindow.active; }
+function syncWindow() {
+    if (!traceWindow.ready || closing || !openedAt || movingView)
+        return;
+    const text = (id) => byId(id).textContent || '';
+    const rows = Array.from(byId('rows').querySelectorAll('tr'), tr => ({
+        cells: Array.from(tr.cells, (cell, i) => (i === 0 ? cell.lastChild?.textContent : cell.textContent)?.slice(0, 1024) || ''),
+        arrow: tr.querySelector('.twisty')?.textContent || '',
+        level: Number(tr.getAttribute('aria-level')),
+        expanded: tr.getAttribute('aria-expanded'),
+        active: tr.getAttribute('aria-current') === 'true',
+        source: tr.classList.contains('source'),
+        group: tr.classList.contains('group'),
+        marked: tr.classList.contains('highlighted')
+    }));
+    const sent = traceWindow.send({
+        step: text('step'), target: text('target-formula'), status: text('status'), tint: text('tint'),
+        formula: Array.from(byId('formula').childNodes, node => [node.textContent || '', node.nodeName === 'MARK']),
+        rows, mode: nav.mode, tree: inTree(), list: button('list').hidden ? '' : text('list'),
+        highlight: !!highlighted, backDisabled: button('back').disabled, highlightDisabled: button('highlight').disabled,
+        page: pageStart, previous: pageStart > 0, next: pageStart + pageSize < flat.length, revision
+    });
+    if (!sent)
+        void queue(() => showSidebar(true));
+}
+async function showSidebar(failed = false) {
+    movingView = true;
+    focusTicket++;
+    try {
+        traceWindow.close();
+        traceWindow.remember(false);
+        await Office.addin.showAsTaskpane();
+        sidebarHidden = false;
+        paneShown = true;
+        if (failed)
+            byId('status').textContent = 'Excel couldn’t open a floating window. You can keep tracing in the right pane.';
+    }
+    finally {
+        movingView = false;
+    }
+    const active = byId('rows').querySelector('tr[aria-current=true]');
+    if (active)
+        focusRow(active);
+    tintSelection();
+}
+async function showWindow() {
+    if (closing || !openedAt || traceWindow.active)
+        return;
+    movingView = true;
+    focusTicket++;
+    let ok = false;
+    try {
+        // Hiding a task pane after displayDialogAsync hands keyboard focus back
+        // to the grid on Mac. Hide first, then let Excel activate the new window.
+        if (!sidebarHidden) {
+            try {
+                await Office.addin.hide();
+                sidebarHidden = true;
+            }
+            catch { /* A shared runtime may already have a hidden task pane. */ }
+        }
+        if (!closing)
+            ok = await traceWindow.open();
+        if (ok && traceWindow.ready && !closing) {
+            paneShown = true;
+            traceWindow.remember(true);
+            tintSelection();
+        }
+        else
+            ok = false;
+    }
+    finally {
+        movingView = false;
+    }
+    if (!ok && !closing)
+        await showSidebar(true);
+}
+function windowCommand(item) {
+    if (closing || !openedAt || !traceWindow.ready)
+        return;
+    const { action, index } = item;
+    if (action === 'check-selection' && traceWindow.native) {
+        checkFloatingSelection(true);
+        return;
+    }
+    if (action === 'pause-tint' && traceWindow.native) {
+        tint?.clear();
+        return;
+    }
+    if (action === 'resume-tint' && traceWindow.native) {
+        tintSelection();
+        return;
+    }
+    if (action === 'inactive' && traceWindow.native) {
+        // The active Excel window changed. Never reactivate the old workbook.
+        closing = true;
+        tint?.clear();
+        traceWindow.close();
+        void queue(async () => { highlighted = undefined; await close(false, true); }).finally(() => { closing = false; });
+        return;
+    }
+    if (action === 'escape' || action === 'enter') {
+        void dismiss(action === 'escape');
+        return;
+    }
+    if (action === 'sidebar') {
+        void queue(() => showSidebar());
+        return;
+    }
+    if (action === 'trace-inputs' || action === 'trace-users' || action === 'map') {
+        void shortcutKey(action === 'map' ? 'map' : action === 'trace-users' ? 'dependents' : 'inputs', 'pane');
+        return;
+    }
+    lastKey = undefined;
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home'].includes(action)) {
+        if (!item.repeat || !waiting)
+            void queue(async () => { if (!closing)
+                await move(action); });
+        return;
+    }
+    if (action === 'tree') {
+        if (!treeSwitch().disabled)
+            treeSwitch().click();
+        return;
+    }
+    if (['inputs', 'dependents', 'back', 'list', 'highlight', 'prev-page', 'next-page'].includes(action)) {
+        const control = button(action);
+        if (!control.disabled && !control.hidden)
+            control.click();
+        return;
+    }
+    if (index === undefined || !Number.isInteger(index) || index < 0 || index >= pageSize || item.revision !== revision)
+        return;
+    const row = flat[pageStart + index]?.row;
+    if (!row)
+        return;
+    void queue(async () => {
+        if (closing || !traceWindow.active || item.revision !== revision)
+            return;
+        if (action === 'toggle') {
+            if (row !== selected || highlighted)
+                await preview(row);
+            await toggle(row);
+        }
+        else if (action === 'drill') {
+            if (row.group)
+                await toggle(row);
+            else
+                await drill(row, nav.mode);
+        }
+        else if (action === 'preview')
+            await preview(row);
+    });
+}
 function focusRow(row, revealChildren = false) {
-    if (closing)
+    if (closing || floating())
         return;
     if (!document.hasFocus()) {
         if (document.activeElement === row)
@@ -69,7 +234,8 @@ function queue(task) {
     waiting++;
     pending = pending.then(task).catch(error => {
         byId('status').textContent = error instanceof Error ? error.message : String(error);
-    }).finally(() => { waiting--; });
+    }).finally(() => { waiting--; if (!waiting)
+        syncWindow(); });
     return pending;
 }
 function drawFormula() {
@@ -109,6 +275,7 @@ function tintSelection() {
 async function render(focus, revealChildren = false) {
     if (!outline || !tree)
         return;
+    revision++;
     flat = outline.visible(inTree());
     if (!selectedEntry())
         selected = tree;
@@ -289,8 +456,50 @@ function manualSelection() {
     byId('target-formula').textContent = '';
     byId('step').textContent = 'Grid selection · Esc returns · Enter keeps';
 }
+// A selection event can arrive during a preview. Check the final selection
+// after pending navigation, including after the first manual click has
+// cleared previewed. Never request focus during an edit or after a switch.
+let selectionCheck;
+function checkFloatingSelection(force = false) {
+    if (!traceWindow.ready || movingView || closing || !openedAt)
+        return;
+    const source = openedAt;
+    if (selectionCheck?.source === source) {
+        selectionCheck.force || (selectionCheck.force = force);
+        return;
+    }
+    const request = selectionCheck = { force, source };
+    void queue(async () => {
+        // At most one check waits behind the current one. If another click
+        // arrives during ctx.sync(), give it a fresh read instead of losing it.
+        if (selectionCheck !== request)
+            return;
+        selectionCheck = undefined;
+        const current = () => traceWindow.ready && !closing && !movingView && openedAt === source;
+        const expected = previewed;
+        let same;
+        try {
+            if (!current())
+                return;
+            same = await stillSelected(expected || source);
+        }
+        catch {
+            return;
+        } // A cell editor or modal sheet owns keyboard input.
+        if (!current() || previewed !== expected)
+            return;
+        if (expected && !same)
+            manualSelection();
+        if (request.force || manualGridSelection)
+            traceWindow.focus();
+    });
+}
 // Keep a deliberate mouse selection in place until Esc or another command.
 async function selectionChanged() {
+    if (traceWindow.ready) {
+        checkFloatingSelection();
+        return;
+    }
     const group = highlighted;
     if (!group || closing)
         return;
@@ -452,9 +661,16 @@ async function fromSheet(mode) {
         await preview(selected);
     await nav.refresh(mode, true);
     openedAt = nav.current && { sheetId: nav.current.sheetId, address: nav.current.address };
+    closedRoot = undefined;
+    if (traceWindow.active || (traceWindow.preferred && traceWindow.available)) {
+        await setTrace(false);
+        if (!traceWindow.active)
+            await showWindow();
+        return;
+    }
     await Office.addin.showAsTaskpane();
     paneShown = true;
-    closedRoot = undefined;
+    sidebarHidden = false;
     await setTrace();
 }
 async function back() {
@@ -485,9 +701,12 @@ async function back() {
 async function close(restore, hostClosed = false) {
     focusTicket++;
     manualGridSelection = false;
+    selectionCheck = undefined;
     tint?.clear();
     paneShown = false;
     lastKey = undefined;
+    const alreadyHidden = sidebarHidden;
+    traceWindow.close();
     const source = openedAt;
     const previous = previewed;
     const group = highlighted;
@@ -517,9 +736,10 @@ async function close(restore, hostClosed = false) {
         describeStep();
         drawFormula();
         // Excel may refuse to return to a deleted, hidden or protected source.
-        if (!hostClosed) {
+        if (!hostClosed && !alreadyHidden) {
             try {
                 await Office.addin.hide();
+                sidebarHidden = true;
             }
             catch {
                 // Keep Close and Escape usable if Excel temporarily rejects hide.
@@ -545,10 +765,10 @@ function dismiss(restore) {
 function lostFocus() {
     const ticket = ++focusTicket;
     const source = openedAt, target = previewed;
-    if (!source || !paneShown || closing || document.hidden ||
+    if (floating() || !source || !paneShown || closing || document.hidden ||
         document.activeElement?.closest('input,textarea,select'))
         return;
-    const active = () => ticket === focusTicket && paneShown && !closing && openedAt === source &&
+    const active = () => !floating() && ticket === focusTicket && paneShown && !closing && openedAt === source &&
         !document.hidden && !document.hasFocus();
     window.setTimeout(async () => {
         if (!active())
@@ -592,7 +812,8 @@ async function mapSheet() {
         byId('status').textContent = await toggleMap(colors);
     }
     catch (error) {
-        await Office.addin.showAsTaskpane();
+        if (!floating())
+            await Office.addin.showAsTaskpane();
         throw error;
     }
 }
@@ -684,9 +905,28 @@ Office.onReady(async (info) => {
         indicator.title = mode === 'paused' ? 'Bring Excel to the front and focus the explorer to see cell colors.' : '';
         indicator.textContent = mode === 'colored' ? 'Cell color on' : mode === 'starting' ? 'Starting cell color…' :
             mode === 'paused' ? 'Color paused' : mode === 'selection' ? 'Excel selection only' : '';
-    });
+        if (!waiting)
+            syncWindow();
+    }, floating);
+    const popOut = button('pop-out');
+    popOut.disabled = !traceWindow.available;
+    if (popOut.disabled)
+        popOut.title = 'This Excel version does not support two-way Office dialogs.';
+    popOut.onclick = () => void queue(showWindow);
+    button('sidebar').onclick = () => {
+        if (traceWindow.active) {
+            void queue(() => showSidebar());
+            return;
+        }
+        traceWindow.remember(false);
+        const row = byId('rows').querySelector('tr[aria-current=true]');
+        if (row)
+            focusRow(row);
+    };
     window.addEventListener('blur', lostFocus);
     window.addEventListener('focus', () => {
+        if (floating())
+            return;
         focusTicket++;
         if (openedAt && !closing)
             paneShown = true;
@@ -808,19 +1048,38 @@ Office.onReady(async (info) => {
         closedRoot = undefined;
         openedAt = nav.current && { sheetId: nav.current.sheetId, address: nav.current.address };
         await setTrace();
+        if ((paneShown || (!document.hidden && document.hasFocus())) && waiting === 1 &&
+            traceWindow.preferred && traceWindow.available)
+            await showWindow();
     }
     if (Office.addin.onVisibilityModeChanged) {
         // The shared runtime stays alive after the native pane or floating window closes.
         void Office.addin.onVisibilityModeChanged(({ visibilityMode }) => {
-            paneShown = visibilityMode !== Office.VisibilityMode.hidden;
+            sidebarHidden = visibilityMode === Office.VisibilityMode.hidden;
+            if (movingView)
+                return;
+            if (traceWindow.active) {
+                // A manual request to reopen the pane must not leave two explorers.
+                if (!sidebarHidden && !closing)
+                    void queue(() => showSidebar());
+                return;
+            }
+            paneShown = !sidebarHidden;
             if (visibilityMode === Office.VisibilityMode.hidden) {
                 if (openedAt && !closing)
                     void queue(() => close(true, true));
             }
-            else if (!openedAt && !closing)
-                void queue(openFromRibbon);
+            else if (!openedAt || closing) {
+                // Native close can arrive just before the last Excel sync. Reopening
+                // from the ribbon in that interval must wait for cleanup, not vanish.
+                void queue(async () => {
+                    if (!openedAt && !sidebarHidden && !closing)
+                        await openFromRibbon();
+                });
+            }
         }).catch(() => { });
     }
+    window.addEventListener('pagehide', () => { traceWindow.close(); tint?.clear(); });
     await queue(openFromRibbon);
     // The shared runtime registers once for this workbook. These events do no
     // work unless a group is being previewed and never write to a worksheet.
