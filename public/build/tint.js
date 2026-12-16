@@ -46,17 +46,19 @@ export async function screenAreas(target) {
     });
 }
 export class CellTint {
-    constructor(status) {
+    constructor(status, floating = () => false) {
         this.status = status;
+        this.floating = floating;
         this.claimed = false;
         this.waitingSince = 0;
         this.pending = Promise.resolve();
         this.enabled = !!Office.PlatformType && Office.context.platform === Office.PlatformType.Mac &&
             Office.context.requirements.isSetSupported('ExcelApiDesktop', '1.1');
         this.token = Array.from(crypto.getRandomValues(new Uint8Array(16)), v => v.toString(16).padStart(2, '0')).join('');
-        window.addEventListener('blur', () => this.clear());
+        window.addEventListener('blur', () => { if (!this.floating())
+            this.clear(); });
         window.addEventListener('pagehide', () => this.clear());
-        document.addEventListener('visibilitychange', () => { if (document.hidden)
+        document.addEventListener('visibilitychange', () => { if (document.hidden && !this.floating())
             this.clear(); });
     }
     show(ref, source) {
@@ -105,7 +107,7 @@ export class CellTint {
     }
     refresh(target, claim) {
         this.enqueue(async () => {
-            if (this.target !== target || document.hidden)
+            if (this.target !== target || (document.hidden && !this.floating()))
                 return;
             const areas = await screenAreas(target);
             if (this.target !== target)
@@ -130,8 +132,10 @@ export class CellTint {
             }
             // Keep coordinates current through scroll, zoom and resize. If the
             // task pane dies, the helper expires the last frame on its own.
-            if (this.claimed)
-                this.timer = window.setTimeout(() => this.refresh(target, false), 300);
+            if (this.claimed) {
+                const paused = response === 202 && Date.now() - this.waitingSince >= 1800;
+                this.timer = window.setTimeout(() => this.refresh(target, false), paused ? 750 : 300);
+            }
         });
     }
 }

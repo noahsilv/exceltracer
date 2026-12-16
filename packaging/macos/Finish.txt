@@ -1,9 +1,11 @@
-Open Formula Trace
+Finish setup once
 
-1. In Finder, choose Go > Home > Applications. Open Formula Trace and click Start Formula Trace.
+1. In Finder choose Go → Home → Applications. Open Formula Trace and click Set up for Excel. Leave Open at login selected for automatic startup.
 
-2. Approve the Formula Trace localhost certificate only if permitted. Keep Formula Trace open. If Excel's add-in folder is protected, follow the Finder instructions in the app.
+2. If permitted, approve Formula Trace for Excel localhost. Check the setup window for a protected Excel folder or a Login Items request.
 
-3. Open the sample in Excel. Choose Home > Add-ins > Formula Trace. On Summary, select B2 and press Control+Q for precedents or Control+Shift+Q for dependents. Press Escape in the explorer to return.
+3. Save your work before restarting Excel. Choose Home → Add-ins → Formula Trace. Press Control+Q for precedents or Control+Shift+Q for dependents.
 
-Stop the server or quit Formula Trace when finished. The app removes its session certificate on a normal stop.
+Under Open traces in, choose Right pane or Floating window. If an update needs key access, reopen Formula Trace from Finder and use Authorize saved key for the Formula Trace localhost key only.
+
+The icon appears while Excel is open. Change this under Settings → Menu bar icon in Formula Trace. Hiding the icon keeps the helper ready. To quit or remove setup, reopen Formula Trace in Finder.

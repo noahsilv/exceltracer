@@ -3,7 +3,7 @@ const { generateKeyPairSync, randomBytes } = require('node:crypto');
 const pki = require('node-forge/lib/pki');
 const sha256 = require('node-forge/lib/sha256');
 
-exports.createIdentity = function createIdentity() {
+exports.createIdentity = function createIdentity({managed = false} = {}) {
   const pair = generateKeyPairSync('rsa', {
     modulusLength: 2048,
     publicKeyEncoding: {type: 'spki', format: 'pem'},
@@ -13,8 +13,8 @@ exports.createIdentity = function createIdentity() {
   cert.publicKey = pki.publicKeyFromPem(pair.publicKey);
   cert.serialNumber = '01' + randomBytes(15).toString('hex');
   cert.validity.notBefore = new Date(Date.now() - 300000);
-  cert.validity.notAfter = new Date(Date.now() + 90 * 86400000);
-  const name = [{ name: 'commonName', value: 'Formula Trace localhost' }];
+  cert.validity.notAfter = new Date(Date.now() + (managed ? 365 : 90) * 86400000);
+  const name = [{ name: 'commonName', value: managed ? 'Formula Trace for Excel localhost' : 'Formula Trace localhost' }];
   cert.setSubject(name);
   cert.setIssuer(name);
   cert.setExtensions([

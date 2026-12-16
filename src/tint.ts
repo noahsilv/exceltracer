@@ -1,6 +1,6 @@
 import { sameSelection, type CellRef } from './excel.js';
 
-// The only data sent to localhost is a short-lived, random pane ID and up to
+// The highlight request sends a short-lived, random pane ID and up to
 // 24 rectangles. The last number is the color (1 for the source, 0 for a link).
 export type Area = [number,number,number,number,number];
 interface Rect {left:number;top:number;width:number;height:number}
@@ -59,10 +59,11 @@ export class CellTint {
     Office.context.requirements.isSetSupported('ExcelApiDesktop','1.1');
   private token=Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
 
-  constructor(private status:(mode:'selection'|'starting'|'paused'|'colored'|'off')=>void) {
-    window.addEventListener('blur',()=>this.clear());
+  constructor(private status:(mode:'selection'|'starting'|'paused'|'colored'|'off')=>void,
+      private floating:()=>boolean=()=>false) {
+    window.addEventListener('blur',()=>{if (!this.floating()) this.clear();});
     window.addEventListener('pagehide',()=>this.clear());
-    document.addEventListener('visibilitychange',()=>{if(document.hidden)this.clear();});
+    document.addEventListener('visibilitychange',()=>{if(document.hidden && !this.floating())this.clear();});
   }
 
   show(ref:CellRef,source?:CellRef) {
@@ -105,7 +106,7 @@ export class CellTint {
 
   private refresh(target:Target,claim:boolean) {
     this.enqueue(async()=>{
-      if (this.target!==target || document.hidden) return;
+      if (this.target!==target || (document.hidden && !this.floating())) return;
       const areas=await screenAreas(target);
       if (this.target!==target) return;
       if (!areas.length) {
@@ -125,7 +126,10 @@ export class CellTint {
       }
       // Keep coordinates current through scroll, zoom and resize. If the
       // task pane dies, the helper expires the last frame on its own.
-      if (this.claimed) this.timer=window.setTimeout(()=>this.refresh(target,false),300);
+      if (this.claimed) {
+        const paused=response===202 && Date.now()-this.waitingSince>=1800;
+        this.timer=window.setTimeout(()=>this.refresh(target,false),paused?750:300);
+      }
     });
   }
 }

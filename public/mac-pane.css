@@ -1,0 +1,289 @@
+/* Excel hosts the right pane in a WebView. Keep controls, type, and
+   selection colors in step with the native window, without text on glass.
+   The Office dialog and non-Mac task panes continue to use pane.css. */
+.view-choices svg { display: none }
+:root.mac-pane {
+  color-scheme: light dark;
+  --surface: Canvas;
+  --ink: CanvasText;
+  --accent: #007aff;
+  --tint: #ffcc00;
+  --separator: color-mix(in srgb, CanvasText 16%, transparent);
+  --base: color-mix(in srgb, CanvasText 4%, var(--surface));
+  --muted: color-mix(in srgb, CanvasText 66%, var(--surface));
+  --link: color-mix(in srgb, var(--accent) 65%, CanvasText);
+  --field: color-mix(in srgb, CanvasText 8%, var(--surface));
+  --selected: color-mix(in srgb, var(--accent) 15%, var(--surface));
+  --selected-text: color-mix(in srgb, var(--accent) 39%, CanvasText);
+  --highlight: color-mix(in srgb, var(--tint) 34%, var(--surface));
+  --choice: var(--surface);
+  --radius: 10px;
+  --gap: 8px;
+  --inset: 12px;
+  --control-height: 27px;
+  --row-height: 30px;
+  --heading-height: 24px;
+  --small: 12px;
+  font: 13px/1.35 -apple-system, system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--base);
+}
+@media (prefers-color-scheme: dark) {
+  :root.mac-pane {
+    --surface: #252527;
+    --base: #1e1e20;
+    --choice: #565659;
+    --accent: #0a84ff;
+    --tint: #ffd60a;
+  }
+}
+@supports (color: -apple-system-control-accent) {
+  :root.mac-pane { --accent: -apple-system-control-accent }
+}
+@supports (color: -apple-system-yellow) {
+  :root.mac-pane { --tint: -apple-system-yellow }
+}
+@supports (color: -apple-system-label) and (color: -apple-system-separator) {
+  :root.mac-pane { --ink: -apple-system-label; --separator: -apple-system-separator }
+}
+.mac-pane * { box-sizing: border-box; scrollbar-width: thin }
+.mac-pane #trace-pane {
+  height: 100vh; padding: var(--inset); gap: var(--gap);
+  display: flex; flex-direction: column;
+}
+.mac-pane #trace-pane > * { min-width: 0; flex: none }
+.mac-pane #trace-pane [hidden]:not(svg) { display: none }
+.mac-pane :is(nav,footer,#options) { gap: 5px; align-items: center; padding: 0; flex-wrap: nowrap }
+/* Excel's native add-in info control floats over the upper-right corner. */
+.mac-pane #trace-pane nav {
+  display: grid; grid-template-columns: 1fr 1fr auto; gap: 0;
+  margin-right: calc(36px - var(--inset));
+}
+.mac-pane button, .mac-pane .view-choices button {
+  cursor: default; min-height: var(--control-height); min-width: 0; line-height: 1.25;
+  border: 1px solid var(--separator); border-radius: 7px;
+  padding: 3px 9px; background: var(--surface); color: var(--ink);
+  font-size: var(--small); font-weight: 500; white-space: nowrap;
+}
+.mac-pane button:enabled:hover { background: var(--field) }
+.mac-pane button:enabled:active { background: var(--selected) }
+.mac-pane :is(button,summary,input,code):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.mac-pane :is(button,input):disabled { cursor: default; opacity: .5 }
+.mac-pane nav button { font-size: inherit }
+.mac-pane #inputs { border-radius: 8px 0 0 8px }
+.mac-pane #dependents { border-radius: 0 8px 8px 0; margin-left: -1px }
+.mac-pane #map { margin-left: 8px }
+.mac-pane nav button[aria-pressed=true] {
+  background: color-mix(in srgb, var(--accent) 90%, #000); border-color: transparent;
+  color: white; position: relative; font-weight: 600;
+}
+.mac-pane #view-setting { font-size: var(--small); gap: 5px; color: var(--muted); flex-wrap: nowrap }
+.mac-pane #view-setting > span { white-space: nowrap }
+.mac-pane .view-choices { flex: auto; background: var(--field); border-radius: 8px; padding: 2px }
+.mac-pane #view-setting .view-choices button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  margin: 0; padding: 2px 6px; background: transparent;
+  border-color: transparent; border-radius: 6px; min-height: calc(var(--control-height) - 4px);
+  flex: auto; font-size: var(--small); color: var(--ink); letter-spacing: -.01em;
+}
+.mac-pane .view-choices svg {
+  display: inline-block; width: 15px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.4;
+}
+.mac-pane #view-setting .view-choices button[aria-pressed=true] {
+  background: var(--choice); box-shadow: 0 .5px 1px #0002, 0 1px 3px #0001;
+}
+.mac-pane #view-setting .view-choices button[aria-pressed=false]:enabled:hover { background: var(--base) }
+.mac-pane #step {
+  font-weight: 600; color: var(--link); font-size: 13px; line-height: 1.3;
+  margin-top: 3px; padding-inline: 2px; overflow-wrap: anywhere;
+}
+.mac-pane code {
+  font: 12px/17px ui-monospace, "SFMono-Regular", Menlo, monospace;
+  user-select: text; overscroll-behavior: contain;
+}
+.mac-pane #trace-pane #formula {
+  /* Keep the inset outside the scroll area so half a previous line doesn't
+     peek through above the selected term in a long formula. */
+  color: var(--ink); background: var(--surface); padding: 0 10px;
+  border: solid transparent; border-width: 8px 0; border-radius: var(--radius);
+  outline: 1px solid var(--separator); outline-offset: -1px;
+  min-height: 33px; max-height: clamp(50px,18vh,200px);
+}
+.mac-pane mark { color: var(--ink); background: var(--highlight); border-radius: 3px }
+.mac-pane #options { font-size: var(--small); gap: 3px }
+.mac-pane #tree-option { white-space: nowrap; font-size: inherit; gap: 4px }
+.mac-pane input[type=checkbox] { accent-color: var(--accent); margin: 0; width: 14px; height: 14px }
+.mac-pane #options button {
+  color: var(--link); min-height: 21px; font-size: inherit; padding: 2px 4px;
+  border: none; background: none; border-radius: 5px;
+}
+.mac-pane #options button:enabled:hover { background: var(--field) }
+.mac-pane #options button[aria-pressed=true] { background: var(--highlight); color: var(--ink) }
+/* Keep the column header visible while navigating through each 100-row page. */
+.mac-pane #trace-pane #scroll {
+  flex: 1 1 auto; height: auto; min-height: calc(var(--heading-height) + var(--row-height) * 2 + 4px);
+  border-radius: var(--radius); border: 1px solid var(--separator); padding: 0 4px;
+  background: var(--surface);
+}
+.mac-pane table { table-layout: fixed; width: 100%; font-size: 12px }
+.mac-pane th, .mac-pane td { overflow: hidden; text-overflow: ellipsis; padding: 0 5px }
+.mac-pane th {
+  height: var(--heading-height); background: var(--surface); color: var(--muted);
+  font-size: 11px; font-weight: 500; border: 0;
+}
+.mac-pane th:first-child { width: 29% }
+.mac-pane th:nth-child(3) { width: 29% }
+.mac-pane #scroll :is(th,td):nth-child(3) { text-align: right; padding-inline-end: 7px }
+.mac-pane #scroll :is(th,td):last-child { padding-inline-start: 7px }
+.mac-pane #scroll[data-tree=true] th:nth-child(2) { width: 22% }
+.mac-pane #scroll[data-tree=true] th:last-child { width: 27% }
+.mac-pane #scroll[data-tree=true] th:first-child { width: 30% }
+.mac-pane #scroll[data-tree=true] th:nth-child(3) { width: 21% }
+.mac-pane td { height: var(--fit-row, var(--row-height)); border: solid transparent; border-width: 1px 0 }
+.mac-pane #rows td:first-child {
+  position: relative; padding-left: calc(var(--indent, 3px) + var(--disclosure-width, 18px));
+  border-left-width: 1px; border-radius: 7px 0 0 7px;
+}
+.mac-pane td:last-child { border-right-width: 1px; border-radius: 0 7px 7px 0 }
+.mac-pane .location { display: flex; overflow: hidden; min-width: 0 }
+.mac-pane .location > span { text-overflow: ellipsis; overflow: hidden; min-width: 0 }
+.mac-pane #step .location, .mac-pane #step .location > span { display: inline; overflow: visible }
+.mac-pane td:nth-child(3) { font-variant-numeric: tabular-nums; font-weight: 550 }
+.mac-pane tbody tr.source, .mac-pane tbody tr.group { background: transparent; font-weight: 600 }
+.mac-pane tbody tr:not([aria-current=true]):not(.highlighted) td:last-child { color: var(--muted); font-weight: 400 }
+.mac-pane tbody tr:not([aria-current=true]):hover td { background: var(--base) }
+.mac-pane tbody tr.highlighted { background: transparent }
+.mac-pane tbody tr.highlighted td { color: var(--ink); background: var(--highlight) }
+.mac-pane #scroll tr[aria-current=true], .mac-pane #scroll[data-direction] tr[aria-current=true] {
+  background: transparent; color: var(--selected-text); font-weight: 550;
+}
+.mac-pane #scroll tr[aria-current=true] td {
+  background: var(--selected); border-color: color-mix(in srgb, var(--accent) 32%, var(--surface));
+}
+.mac-pane #scroll tbody tr:focus { outline: none }
+.mac-pane #scroll tr[aria-current=true]:focus-visible td {
+  border-color: color-mix(in srgb, var(--accent) 69%, var(--surface));
+}
+.mac-pane .twisty {
+  position: absolute; left: var(--indent, 3px); top: 50%; transform: translateY(-50%);
+  display: grid; width: 16px; height: 18px; place-items: center;
+}
+.mac-pane .twisty:empty { pointer-events: none }
+.mac-pane tr[aria-expanded] .twisty { font-size: 0; border-radius: 4px; cursor: default }
+.mac-pane tr[aria-expanded] .twisty::before {
+  content: ""; position: absolute; inset: 0; margin: auto;
+  width: 5px; height: 5px; border: solid currentColor;
+  border-width: 1.4px 1.4px 0 0; transform: rotate(45deg);
+}
+.mac-pane tr[aria-expanded=true] .twisty::before { transform: translateY(-1px) rotate(135deg) }
+.mac-pane #pages { text-align: center }
+.mac-pane #pages button { font-size: var(--small); padding-inline: 8px }
+.mac-pane #trace-pane #target-formula {
+  max-height: clamp(34px,10vh,116px); color: var(--muted);
+  padding: 0 4px; border-left: 2px solid var(--separator);
+}
+.mac-pane footer { justify-content: flex-end; gap: 7px }
+.mac-pane #tint, .mac-pane #status, .mac-pane details p { color: var(--muted) }
+.mac-pane #tint {
+  min-width: 0; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.mac-pane #tint[data-mode=colored]::before {
+  background: var(--tint); border: .5px solid var(--separator); border-radius: 2px; width: 7px; height: 7px;
+}
+.mac-pane #status { font-size: var(--small); overflow-wrap: anywhere }
+.mac-pane details { padding-top: 6px; border-top: 1px solid var(--separator); font-size: var(--small) }
+.mac-pane details[open] { overflow: auto; max-height: min(36vh, 320px); padding-right: 3px }
+.mac-pane summary {
+  cursor: default; display: flex; align-items: center; gap: 8px; list-style: none;
+  font-weight: 500; color: var(--ink); padding: 2px 3px;
+}
+.mac-pane summary::-webkit-details-marker { display: none }
+.mac-pane summary::before {
+  content: ""; flex: none; width: 5px; height: 5px;
+  border: solid var(--muted); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg);
+}
+.mac-pane details[open] summary {
+  background: var(--base); position: sticky; top: 0; z-index: 1; padding-bottom: 6px;
+}
+.mac-pane details[open] summary::before { transform: translateY(-1px) rotate(135deg) }
+.mac-pane details p { line-height: 1.5 }
+.mac-pane #keys dl {
+  background: var(--surface); border-radius: var(--radius); padding: 10px;
+  border: 1px solid var(--separator); gap: 8px 11px;
+}
+.mac-pane #keys dt { font-size: 11.5px; font-weight: 500; color: var(--link) }
+.mac-pane #keys dd { overflow-wrap: anywhere }
+.mac-pane #bindings button { width: 100%; margin-block: 4px }
+.mac-pane #keys form + p { font-size: 11px }
+.mac-pane #bindings input {
+  min-width: 0; width: 54%; padding: 4px; font: inherit; border-radius: 5px;
+  color: var(--ink); background: var(--surface); border: 1px solid var(--separator);
+}
+.mac-pane input[type=color] { border-color: var(--separator); border-radius: 5px }
+@media (max-width: 342px) {
+  .mac-pane #view-setting > span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
+  .mac-pane nav button { padding-inline: 5px }
+  .mac-pane #map { margin-left: 6px }
+}
+@media (max-width: 319px) {
+  :root.mac-pane { --inset: 7px; --small: 11.5px }
+  .mac-pane #options button { padding-inline: 2px }
+  .mac-pane th, .mac-pane td { padding-inline: 3px }
+  .mac-pane nav button { font-size: 12px }
+  .mac-pane #rows { --disclosure-width: 13px }
+  .mac-pane .twisty { width: 13px }
+  .mac-pane #scroll :is(th,td):nth-child(3) { padding-inline-end: 5px }
+  .mac-pane #scroll :is(th,td):last-child { padding-inline-start: 5px }
+  .mac-pane #step { font-size: 12px }
+}
+@media (max-width: 268px) {
+  .mac-pane #options { flex-wrap: wrap }
+  .mac-pane .view-choices svg { display: none }
+  .mac-pane #view-setting .view-choices button { padding-inline: 3px }
+  .mac-pane nav button { font-size: 11px; padding-inline: 2px }
+  .mac-pane #map { margin-left: 3px }
+}
+@media (max-height: 559px) {
+  :root.mac-pane { --inset: 7px; --gap: 4px; --control-height: 24px; --row-height: 24px; --heading-height: 20px }
+  .mac-pane #step { margin: 0 }
+  .mac-pane #trace-pane #formula { padding: 0 7px; border-block-width: 5px; min-height: 27px; max-height: 15vh }
+  .mac-pane details { padding-top: 2px }
+}
+@media (max-height: 400px) {
+  :root.mac-pane { --inset: 4px; --gap: 2px; --control-height: 21px; --row-height: 19px; --heading-height: 18px; --small: 11px; --radius: 7px }
+  .mac-pane #view-setting { margin-right: calc(36px - var(--inset)) }
+  .mac-pane #view-setting > span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
+  .mac-pane #trace-pane #step { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  .mac-pane #trace-pane #step:has(.location) { display: flex; gap: 3px }
+  .mac-pane #step .location { display: flex; overflow: hidden }
+  .mac-pane #step .location > span { overflow: hidden }
+  .mac-pane #trace-pane button { padding-block: 1px }
+  .mac-pane #trace-pane #formula { padding: 0 6px; border-block-width: 2px; min-height: 21px; max-height: 38px }
+  .mac-pane #trace-pane #target-formula { max-height: 17px }
+  .mac-pane #trace-pane #scroll { min-height: 80px }
+  .mac-pane #trace-pane:has(#pages:not([hidden])) #scroll { min-height: 41px }
+  .mac-pane #trace-pane #status { margin-top: 4px }
+  .mac-pane .twisty { height: 15px }
+  .mac-pane td { font-size: 11.5px }
+  .mac-pane #options button { min-height: 17px }
+  .mac-pane #tint { font-size: 10.5px }
+}
+@supports (height: round(down, 30px, 10px)) {
+  @media (min-height: 560px) {
+    .mac-pane #trace-pane #formula { max-height: calc(16px + round(down, clamp(34px, 18vh - 16px, 187px), 17px)) }
+  }
+  @media (min-height: 401px) and (max-height: 559px) {
+    .mac-pane #trace-pane #formula { max-height: calc(10px + round(down, 15vh - 10px, 17px)) }
+  }
+  @media (min-height: 401px) {
+    .mac-pane #trace-pane #target-formula { max-height: round(down, clamp(34px, 10vh, 119px), 17px) }
+  }
+}
+@media (prefers-contrast: more) {
+  :root.mac-pane { --link: CanvasText; --muted: CanvasText; --ink: CanvasText; --separator: CanvasText; --selected-text: CanvasText }
+  .mac-pane #scroll tr[aria-current=true] td { border-color: CanvasText }
+  .mac-pane mark { text-decoration: underline }
+}
+@media (forced-colors: active) {
+  .mac-pane #scroll tr[aria-current=true] td { background: Highlight; color: HighlightText }
+}

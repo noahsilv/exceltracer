@@ -1,45 +1,108 @@
 # Formula Trace for Excel on Mac
 
-> **[Download Formula Trace 0.3.6 for Mac](https://github.com/noahsilv/exceltracer/releases/download/v0.3.6/Formula-Trace-0.3.6.pkg)** · Intel and Apple silicon · macOS 14 or later
->
-> Open the downloaded package in Finder and follow Installer. Apple notarized this Developer ID–signed build. The SHA-256 checksum is `06b864ead992a0acd3c001178977c64176a278a146029cc98186494ae1cb8e8d`.
+Select a cell and press **Control+Q** to see which cells feed it. Press **Control+Shift+Q** to see which formulas use it. Follow references across worksheets and press **Escape** to close the trace and return to the original cell.
 
-Select a cell in Excel and press **Control+Q** to see what feeds it or **Control+Shift+Q** to see which formulas use it. Follow references across worksheets with the arrow keys. **Escape** closes the explorer and returns to the original selection, even after a drill-down.
+**[Download Formula Trace 0.3.7 for Mac](https://github.com/noahsilv/exceltracer/releases/download/v0.3.7/Formula-Trace-0.3.7.pkg)** · Apple silicon and Intel · macOS 14 or later
 
-| In the explorer | Result |
-| --- | --- |
-| Up / Down or click a row | Preview a visible row in the worksheet. Up from the first child returns to its parent, then continues through the earlier rows. |
-| Right | Open a worksheet group, a range or the direct links of a cell. Right again selects the first child. Other branches stay open. |
-| Left | Collapse an open branch. From a closed row or a leaf, return to its parent. |
-| **Expand all** / **Collapse all** | Open or fold the current list. You can also double-click the top row or repeat **Control+Q** for precedents or **Control+Shift+Q** for dependents there. |
-| Double-click a group or range | Open or fold just that group. |
-| Double-click an individual reference | Start a separate list for that cell. At its top, Up or Left returns to the earlier list. |
-| H or **Highlight refs** | Select the current branch’s direct references on the selected row’s sheet. Press again to return to that row. |
-| Home | Return to the top of the current list. |
-| Escape or **Close (Esc)** | Clear the preview, return to the opening selection and close the pane or floating explorer. |
-| Control+Option+B on Mac or Ctrl+Alt+B on Windows | Close and return to the source from the worksheet. After Enter, return to the source without reopening the pane. |
-| Enter | Close and keep the previewed destination or the cell you clicked in the worksheet. |
-| Control+Shift+M | Toggle the separate, workbook-saved Formula Map on the active sheet. |
+Apple notarized this Developer ID–signed installer. It installs only in your home Applications folder (`~/Applications`) and requires no administrator account. [Release notes](https://github.com/noahsilv/exceltracer/releases/tag/v0.3.7) · [Checksum](https://github.com/noahsilv/exceltracer/releases/download/v0.3.7/Formula-Trace-0.3.7.pkg.sha256)
 
-[Install on a Mac](#install-on-a-mac) · [Run on Windows](#run-on-windows) · [Review and test results](TESTING.md)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/references-dark.png">
+  <img src="docs/images/references-light.png" width="580" alt="The sample trace shows Summary B2 at 1.50x, Cash Flow B4 at 150 and Debt B4 at 100. Cash Flow B4 is selected.">
+</picture>
+
+[Install](#install-on-a-mac) · [Settings](#where-to-find-settings) · [Shortcuts](#keyboard-and-mouse-controls) · [Troubleshooting](#troubleshooting) · [Windows](#run-on-windows) · [Tests](TESTING.md)
 
 ## Install on a Mac
 
-**[Download the signed and notarized Formula Trace 0.3.6 installer](https://github.com/noahsilv/exceltracer/releases/download/v0.3.6/Formula-Trace-0.3.6.pkg).**
+You need Microsoft 365 desktop Excel with developer add-ins enabled. The app includes a private runtime and a sample workbook. There is no Terminal setup, Homebrew, Node installation or Xcode requirement for the Mac installer.
 
-**Requirements** — macOS 14 or later, Intel or Apple silicon, and Microsoft 365 desktop Excel with developer add-ins enabled. The installer includes a private Node.js runtime, a compiled highlight helper and a synthetic sample. Recipients need no Terminal, Node installation or Xcode.
+1. Open the [signed package](https://github.com/noahsilv/exceltracer/releases/download/v0.3.7/Formula-Trace-0.3.7.pkg) in Finder and follow Installer. The only destination is your own account. Installation runs no scripts and leaves your login, certificate trust and Excel settings unchanged.
+2. In Finder choose **Go → Home → Applications** and open **Formula Trace**. Leave **Open at login** enabled for automatic startup. Click **Set up for Excel**.
+3. If permitted, approve **Formula Trace for Excel localhost**. This lets Excel load the add-in securely from this Mac. macOS can also ask about Login Items or folder access. A managed Mac may restrict these permissions. Follow your organization’s policy.
+4. Click **Check connection** in the app toolbar. Once it passes, choose **Open sample in Excel**. If necessary, save your work, restart Excel and select **Home → Add-ins → Formula Trace**. If the add-in is missing, follow the [Finder steps](#if-macos-protects-the-excel-folder).
+5. When Excel asks which command owns a shortcut, choose the Formula Trace action. The **Home → Explore Formula** ribbon button also opens the right pane.
 
-1. Download the package and quit any older Formula Trace launcher. Save your work before restarting Excel. Double-click the `.pkg` and follow Installer. It installs only `~/Applications/Formula Trace.app` for your account. There are no install scripts or login items.
-2. In Finder choose **Go → Home → Applications**. Open **Formula Trace** and click **Start Formula Trace**. If you already installed its Excel manifest, check **Start the server only** first. Start runs `https://localhost:3000`. Approve the **Formula Trace localhost** Keychain prompt only if permitted.
-3. If the app reports a protected folder and Formula Trace is missing, follow the [Finder instructions](#if-macos-protects-excels-folder). Restart Excel after adding the manifest.
-4. Choose **Open sample in Excel** to create a disposable copy. In Excel, choose **Home → Add-ins → Formula Trace**. Select **Summary!B2** and press **Control+Q**. Down visits Cash Flow!B4 and Debt!B4. Escape closes at Summary!B2. **Control+Shift+Q** traces dependents.
-5. Keep Formula Trace open while using Excel. Click **Stop** or quit the app to close the server and remove its session certificate. Escape in the explorer closes the trace while leaving the launcher available.
+**Sharing with someone else** — Send them the [installer link](https://github.com/noahsilv/exceltracer/releases/download/v0.3.7/Formula-Trace-0.3.7.pkg). Each person installs and completes setup under their own Mac account. The installer contains no workbook data from your Mac, personal settings or localhost private keys.
 
-To remove Formula Trace, stop it, quit the app, and move the app to the Trash. Once Excel is closed, remove only the Formula Trace manifest described below. A public certificate receipt can remain under `~/Library/Application Support/Formula Trace` for recovery after an unexpected exit. The private key stays in memory.
+### Try the sample
 
-**Try the arrows.** On **Summary!B2**, press **Control+Q**, then **Down → Right**. The pane keeps Summary and Debt visible and opens Cash Flow!B4 to show B2 (200) and B3 (50). Press **Down** twice and then **Up** three times to return to Summary!B2. You can also click a row’s triangle to open or close it. Links load one branch at a time. A return arrow marks a circular link back to an ancestor.
+The app opens a fresh copy of a synthetic workbook. Select **Summary!B2** and press **Control+Q**. The value is 1.50x, calculated from **Cash Flow!B4** (150) and **Debt!B4** (100). Press **Down**, then **Right** to expand Cash Flow!B4 and see B2 (200) and B3 (50).
+
+Press **Escape** to return to Summary!B2. Press **Control+Shift+Q** to find **Cash Flow!B7** and **Debt!B7**, the two formulas that use the result. On a Mac, use the **Control** key (⌃). **Command+Q** quits the foreground app.
+
+## Where to find settings
+
+| To change | Open |
+| --- | --- |
+| Right pane or floating window | In Excel, **Home → Explore Formula → Open traces in**. In the floating window, click the sidebar icon. |
+| When the menu bar icon appears | In Finder, **Go → Home → Applications → Formula Trace → Settings → Menu bar icon**. |
+| Startup at login | The **Open at login** checkbox in the Mac app. Check **System Settings → General → Login Items** if macOS requests approval. |
+| Trace shortcuts | **Keyboard shortcuts** at the bottom of the right pane. On supported versions of Excel, clear a custom binding and save to restore its default. |
+| Formula Map categories and colors | **Map colors** in the right pane. The next application of the map uses your choices. |
+
+<details>
+<summary>See the Excel sidebar and Mac Settings window</summary>
+
+**Excel sidebar** — The view switch sits directly below Precedents and Dependents.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/right-pane-dark.png">
+  <img src="docs/images/right-pane-light.png" width="310" alt="The Excel right pane with the Open traces in switch, a reference list and the Keyboard shortcuts section.">
+</picture>
+
+**Mac app** — Check connection is in the top-right corner. Menu bar icon is below Open at login. These examples use test data.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-dark.png">
+  <img src="docs/images/settings-light.png" width="480" alt="The Formula Trace app with Check connection in the toolbar, login controls and the menu bar icon picker in Settings.">
+</picture>
+
+</details>
+
+### Menu bar icon
+
+**While Excel is open** is the default. **When Excel is in front** hides the icon when another app has focus, including the floating Formula Trace window. You can also choose **Always** or **Never**. The setting is remembered on this Mac.
+
+Closing Settings or hiding the icon keeps the helper running. Reopen Formula Trace from Finder to change a setting, use **Check connection** or choose **Quit Formula Trace**. Quitting stops the current session. Open the app again to resume.
+
+## Keyboard and mouse controls
+
+| Action | Result |
+| --- | --- |
+| **Control+Q** / **Control+Shift+Q** | Trace precedents / dependents. Repeating the active shortcut at the top row opens or folds the list. |
+| **Up**, **Down** or click a row | Preview the row in the worksheet. Up from the first child returns to the parent. |
+| **Right** | Expand a worksheet group, range or cell with children. Right again selects the first child. |
+| **Left** | Collapse the branch, or move to its parent if already closed. |
+| **Home** | Return to the top of the current list. |
+| **Expand all** / **Collapse all** | Open or fold the current groups and branches you’ve explored. Double-clicking the top row also toggles them. |
+| Double-click a group or range | Toggle that group or range. |
+| Double-click an individual reference | Start a separate list for that cell. Use **Back**, **Control+Backspace**, or Up or Left at its top to return. |
+| **H** / **Highlight refs** | Select the current branch’s direct references on one sheet. Press again to return to the row. |
+| **Escape** | Clear the preview, close the trace and restore the opening selection. The floating footer’s **Return** button and the pane’s **Close (Esc)** do the same. |
+| **Enter** (Return key) / **Keep** | Close at the selected destination when the explorer has focus. |
+| **Control+Option+B** on Mac / **Ctrl+Alt+B** on Windows | Close and return from the worksheet, or return to the original cell after keeping a destination. |
+| **Control+Shift+M** | Toggle the separate Formula Map on the active sheet. Its rules are saved with the workbook. |
+
+## Floating window
+
+Choose **Right pane** (the default) or **Floating window** under **Open traces in**. Both views share the current trace, selected row and expanded branches. Both shortcuts remember the last view where Excel allows local storage.
+
+The Mac window opens at the upper right of Excel to leave the left side of the sheet visible. Its default content area is 580 × 180 points. Drag the title bar to move it, or resize the window. Use **Precedents** or **Dependents** in the toolbar. The ellipsis menu offers **Back**, **Highlight refs**, **Formula tree** and **Close and return**.
+
+**New in 0.3.7** — The Mac Settings window and floating explorer use [native AppKit Liquid Glass](https://developer.apple.com/documentation/appkit/nsglasseffectview) in their title bars on macOS 26 and later. The **Menu bar icon** picker uses the native glass style. **Check connection** moved into the Settings toolbar. Formulas and tables stay opaque for readability. Older Macs and systems with Reduce Transparency or Increase Contrast use a standard appearance. Excel hosts the right pane as web content. Light and dark appearances follow the system without changing the worksheet.
+
+Click a worksheet cell and the floating trace leaves keyboard focus in Excel. **Grid selection · Esc returns** confirms the change. Press **Escape** to close the trace and return to the opening selection. Click the title bar to resume trace navigation. Switching apps hides the window. Switching workbooks ends the previous trace session.
+
+When the native panel is unavailable, supported clients use the [Office dialog](https://learn.microsoft.com/en-us/office/dev/add-ins/develop/dialog-api-in-office-add-ins). Excel centers it and may impose a minimum height. If dialogs are blocked, tracing continues in the right pane.
+
+### Right pane and long formulas
+
+Open **Home → Explore Formula** to see the sidebar. Hover over clipped addresses and values to read them in full. The source formula, the selected reference’s formula and the reference list each scroll independently. Long formulas expand to several lines before scrolling. Moving through the trace reveals the selected term when Excel’s links can be matched. **Formula tree** shows operators, repeated terms and individual arguments.
 
 ## Exploring long lists
+
+Disclosure arrows appear only for rows with children in the current view. Excel checks visible cells in the background as you scroll. A formula such as `=1/8` has no precedents, but **Formula tree** can show its operator and numbers. Press **Right** to try opening a cell while the check is pending or if Excel was busy. Each new trace checks its own links.
 
 In the default view, a branch with **more than ten direct links** groups them by worksheet. A sheet with one link keeps its individual row. Select a worksheet heading to preview the first link. Press **Right** to see the members. A range such as **H2:H104** contains every cell in that rectangle. For scattered references the row shows **Links** and a count, so gaps stay out of the preview.
 
@@ -47,42 +110,69 @@ Use **Home** to return to the first row and repeat the current shortcut to open 
 
 Ranges of up to 1,000 cells open into individual cells. Larger ranges open in blocks. Use **Right** on a block to see more. A single **Expand all** generates at most 5,000 rows from ranges. Any remaining blocks can still be opened individually. The pane displays 100 rows per page and the arrow keys cross page boundaries. To trace a whole range as a new list, select its row and press the shortcut for the direction you want.
 
-## Run the portable version on a Mac
+## Temporary cell colors
 
-1. Use Microsoft 365 desktop Excel for Mac with add-ins enabled and Node.js 22 or newer. The same portable files run on Intel and Apple silicon with the corresponding Node installation.
-2. Save your work and quit Excel before the first launch so Excel picks up the new manifest. Clone this repository or extract its ZIP. Open **Start Formula Trace.command**. From Terminal you can run `bash "Start Formula Trace.command"` in the project folder. The compiled pane and its launcher are included.
-3. Approve the Keychain prompt for the **Formula Trace localhost** certificate. The launcher serves the add-in on HTTPS port 3000 and attempts to install its manifest in Excel’s per-user sideload catalog. Excel loads Office.js from Microsoft’s CDN.
-4. In the sample **Debt-Model-Mac.xlsx**, select **Home → Add-ins → Formula Trace** under Developer Add-ins. If the tile appears dimmed, press Tab until Formula Trace is outlined, then press Return. If it is missing after a new sideload, quit and reopen Excel while the launcher is running.
-5. Select **Summary!B2** and press **Control+Q**. If Excel offers competing shortcuts, choose **Precedents (Formula Trace)**. Press Down twice to visit **Cash Flow!B4** and **Debt!B4**. Press Escape, then **Control+Shift+Q** and choose **Dependents (Formula Trace)** to find the two B7 formulas. On a Mac, **Command+Q** quits Excel.
+On supported Macs a blue tint marks the source formula and amber marks the active reference. Both can appear when the cells are visible on the same sheet. The app draws click-through overlays above Excel. Tracing preserves existing fills, fonts, borders and conditional formatting, including when you save during a preview. Excel may save the active selection as view state.
 
-Allow Excel to finish opening the workbook before using a shortcut. If Excel has not activated the add-in yet, choose **Home → Explore Formula**. After updating a running build, choose **Add-in options → Reload** in the Formula Trace pane to load the new code.
-
-### If macOS protects Excel’s folder
-
-In the packaged app, click **Copy Excel folder path**. In Finder, press **Shift+Command+G**, paste the path and press Return. If the `wef` subfolder is missing, open its parent `Documents` and create `wef` there if permitted. Click **Show manifest** in the app. Copy the selected `manifest.xml` into `wef`. If an older Formula Trace copy exists, keep only the current one. Check the add-in ID before replacing any file, especially a generic `manifest.xml`.
-
-The launcher keeps serving the pane if Excel’s catalog rejects the write. Use [Microsoft’s manual Finder procedure](https://learn.microsoft.com/en-us/office/dev/add-ins/testing/sideload-an-office-add-in-on-mac) to copy this repository’s `manifest.xml` into `~/Library/Containers/com.microsoft.Excel/Data/Documents/wef`. Keep one copy of this add-in’s manifest. Leave unrelated add-ins in place.
-
-For later launches with the manifest already in place, double-click **Serve Formula Trace.command** or run `bash "Start Formula Trace.command" --serve-only` in this project folder. It starts HTTPS and uses the same Keychain prompt without accessing Excel’s container or opening Excel. Open the sample workbook yourself.
-
-Keep the launcher open during use. Control+C stops the server, closes the local tint helper and removes this session’s certificate from the login keychain. The next launch checks for the previous certificate after an abrupt exit. To unregister Formula Trace, close Excel and remove just its manifest from the catalog. The launcher’s filename is `030c881e-c1db-4256-b653-21a708cec84d.manifest.xml`. The Finder copy is usually named `manifest.xml`.
-
-### Temporary cell colors
-
-On supported Mac desktops the original formula at the current level is blue and the active reference is amber. If both are visible on the same sheet, you see both colors. The local Mac helper draws transparent, click-through rectangles over the Excel grid. The pane sends only rectangle coordinates, color choices and a random session ID to the launcher on localhost. Cell text, formulas, sheet names and file paths stay out of that request. The helper uses ExcelApiDesktop 1.1. The portable command launcher also requires Apple’s Swift tools for tinting. The packaged app includes the compiled helper. It needs no screen recording or Accessibility permissions.
-
-The tint follows the current reference while Excel is in front. If you see **Color paused**, bring Excel forward and select a row in the explorer. Colors clear when you close the explorer. If the pane stops sending updates, the overlay expires in about a second. Excel’s own range selection remains available on other platforms, in split or right-to-left views and when the helper is unavailable.
-
-**Already shaded cells keep their formatting.** The tint temporarily blends with the existing fill on screen. Tracing leaves fills, fonts, borders and conditional-format rules intact, even when you save during a preview. Excel can save the active selection as view state. **Esc** in the explorer clears the preview, closes the pane and returns to the opening selection. When leaving a preview range on another sheet, Formula Trace reduces it to the first cell if you have kept that selection. **Map** is a separate command that adds conditional formatting until toggled off.
+The preview clears when you close the explorer or click a worksheet cell. If updates stop, the tint expires in about a second. If **Color paused** appears, bring Excel forward and select a trace row. Excel’s own selection remains available in split or right-to-left views, on other platforms or where the native overlay is unavailable.
 
 **H** groups references on the active row’s worksheet, or on the first referenced worksheet when there are no links on the source sheet. Move to a row on another sheet and press H to see that sheet’s group. ExcelApi 1.18 supports disjoint selections. On older builds, or if an address list is too long for Excel, the first area is selected. The native tint shows up to 24 visible areas at once. [Excel’s RangeAreas reference](https://learn.microsoft.com/en-us/javascript/api/excel/excel.rangeareas) · [Desktop-only APIs](https://learn.microsoft.com/en-us/javascript/api/requirement-sets/excel/excel-api-desktop-1-1-requirement-set)
 
-**Ribbon shortcuts on Mac** are separate from Formula Trace. Under **Excel → Preferences → Accessibility → KeyTips**, select **Option**. Tap and release Option, then follow the displayed letters. [Microsoft’s KeyTips instructions](https://support.microsoft.com/en-gb/accessibility/windows/use-the-keyboard-to-work-with-the-ribbon)
+### Formula Map
+
+**Map**, **Home → Toggle Formula Map** or **Control+Shift+M** adds conditional formatting to the active sheet. Saving the workbook saves those rules. Toggle again to remove Formula Trace’s rules and reveal the underlying formatting. Toggle off and on to refresh after edits.
+
+The map compares relative R1C1 formulas with the cells above and to the left. It can distinguish copied formulas, hardcoded numbers, cross-sheet references, external links and literal-only formulas. Edit categories and colors under **Map colors** before applying a new map.
+
+## Updates and removal
+
+**Upgrade** — Quit Formula Trace from the Mac app, install the [new package](https://github.com/noahsilv/exceltracer/releases/download/v0.3.7/Formula-Trace-0.3.7.pkg) and reopen it from **Go → Home → Applications**. Keep the existing certificate and manifest. Use **Check connection**, then **Add-in options → Reload** in Excel if the pane was already open. Expand **Keyboard shortcuts** and look for **Formula Trace 0.3.7**. If Excel still shows an older version, save your work before restarting Excel.
+
+**Keychain approval** — Moving from a locally built preview to the signed app can require approval for the new signing identity. If prompted, choose **Authorize saved key** in Formula Trace. Only approve **Formula Trace for Excel localhost key**. **Always Allow** lets this app reuse that item. **Allow** works once. The app checks its own key silently during normal startup. macOS controls future approvals. **Renew certificate** is for an expired or missing certificate or key.
+
+**Remove** — Choose **Remove setup** in Formula Trace before moving the app to the Trash. This stops the helper, unregisters its login item, revokes the managed certificate, deletes its key and removes an unchanged manifest created by the app. If a step fails, follow the message and retry. A manually copied manifest may need [separate removal](#if-macos-protects-the-excel-folder). Leave other add-ins in place.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| Formula Trace is missing | Open the app in your home Applications folder and choose **Check connection**. In Excel try **Home → Add-ins**. If the tile is dimmed, use Tab to outline it and press Return. See the Finder steps below. |
+| Port 3000 is busy | Quit the earlier Formula Trace launcher before starting another copy. Leave unrelated services alone. |
+| A shortcut opens a different tool | Choose the Formula Trace command when Excel asks. Review **Keyboard shortcuts** in the right pane and any ribbon utility’s bindings. |
+| Escape stays in Excel | Finish any cell edit, then use **Control+Option+B** on Mac or **Ctrl+Alt+B** on Windows. Reload an older pane. In a floating trace, clicking the title bar gives the explorer keyboard focus. |
+| The menu bar icon is missing | Reopen Formula Trace from Finder and check **Settings → Menu bar icon**. The helper still runs when its icon is hidden. |
+| No glass is visible | Check the macOS version and accessibility settings. Glass is confined to native controls and title bars. |
+
+### If macOS protects the Excel folder
+
+1. Click **Copy manifest and open folder** in the app. If Formula Trace is missing, press **Command+V** in Finder.
+2. If the folder did not open, choose **Copy folder path**, press **Shift+Command+G** in Finder, paste the path and press Return. The path is `~/Library/Containers/com.microsoft.Excel/Data/Documents/wef`. If needed and permitted, create the `wef` subfolder inside Excel’s Documents folder. Use **Show manifest** to copy the file.
+3. Keep one copy with add-in ID `030c881e-c1db-4256-b653-21a708cec84d`. Check this ID before replacing or removing a generic `manifest.xml`. Leave unrelated add-ins alone. Save your work before restarting Excel. [Microsoft’s sideload instructions](https://learn.microsoft.com/en-us/office/dev/add-ins/testing/sideload-an-office-add-in-on-mac)
+
+**Excel KeyTips** are separate from Formula Trace. In **Excel → Preferences → Accessibility → KeyTips**, choose **Option**, then tap and release Option to see the available ribbon letters. [Microsoft’s KeyTips instructions](https://support.microsoft.com/en-gb/accessibility/windows/use-the-keyboard-to-work-with-the-ribbon)
+
+## What runs on this Mac
+
+Excel uses Office.js and requires HTTPS for the task pane. The app serves the add-in at `https://localhost:3000` on the two loopback addresses. Its one-year certificate is restricted to localhost and stored in the current account’s login Keychain. Excel still loads Office.js from Microsoft. The package needs no external Formula Trace server.
+
+For temporary colors, the pane passes coordinates, a session ID and color choices. The floating view also receives the current page of trace rows, values and formula text locally. It keeps them in a temporary web view without logging or storing workbook content. The app uses no screen recording or Accessibility permissions. For an active trace, it registers a temporary Escape shortcut and releases it when the trace closes, the foreground app changes or the selection check expires. [Architecture and permissions](MAC-DIRECT.md)
+
+The add-in requires ExcelApi 1.13 and SharedRuntime 1.1. Native shading also uses ExcelApiDesktop 1.1. Tracing works on cells, contiguous blocks and disjoint areas in the active workbook. It follows direct links supplied by Excel. Cross-workbook tracing, editing inside the tree, full intermediate-expression evaluation, grouped-sheet mapping and version comparison are outside this release.
+
+## Run the portable version on a Mac
+
+For development, use the [source ZIP](https://github.com/noahsilv/exceltracer/archive/refs/tags/v0.3.7.zip) or clone this repository. Quit the packaged launcher first. The portable version requires Node.js 22 or later and uses Apple’s Swift tools for optional tinting.
+
+1. Save your work and quit Excel before the first launch. Double-click **Start Formula Trace.command**, or run `bash "Start Formula Trace.command"` in the project folder.
+2. Approve the session’s localhost certificate if permitted. The launcher starts HTTPS, attempts to add the manifest to Excel’s catalog and opens the synthetic sample. Follow the [Finder steps](#if-macos-protects-the-excel-folder) with the repository’s `manifest.xml` if needed.
+3. In **Debt-Model-Mac.xlsx**, open **Home → Add-ins → Formula Trace** and try the sample shortcuts. Keep the launcher running.
+4. For later sessions with the manifest installed, double-click **Serve Formula Trace.command** or run `bash "Start Formula Trace.command" --serve-only`. This serves the add-in without opening Excel or accessing its container.
+5. Press **Control+C** in the launcher to stop the server and remove the session certificate. The next launch checks for an earlier certificate after an abrupt exit. To unregister the portable add-in, quit Excel after saving your work and remove only its verified manifest from the catalog.
 
 ## Run on Windows
 
 1. Use your existing Node.js 22 or newer and a current Microsoft 365 desktop Excel with developer add-ins enabled. Excel uses the Office.js runtime from Microsoft's CDN.
-2. Extract the whole portable ZIP to a new folder. Double-click **Start Formula Trace.cmd**. It starts the included compiled add-in using Node and serves the pane on https://localhost:3000. The portable launcher skips npm entirely.
+2. Extract the [source ZIP](https://github.com/noahsilv/exceltracer/archive/refs/tags/v0.3.7.zip) to a new folder. Double-click **Start Formula Trace.cmd**. It starts the included compiled add-in using Node and serves the pane on https://localhost:3000. The portable launcher skips npm entirely.
 3. Windows may ask you to trust the **Formula Trace localhost** certificate for your current account. The launcher registers the included manifest with Excel and opens **Debt-Model.xlsx** at **Summary!B2**. Select **Home → Explore Formula** if the pane is closed.
 4. Keep the launcher open while tracing. Press **Ctrl+C** in the launcher to stop the server and remove the session certificate. If the window closes abruptly, the next run removes the previous session certificate. The private key exists only in the server process.
 5. To remove this development add-in from your Excel account, stop the launcher and run this command in Command Prompt.
@@ -95,7 +185,8 @@ If port 3000 is busy, close the earlier launcher window before retrying. To chec
 
 ## Desktop acceptance run
 
-Close the earlier launcher and its sample workbook before starting this build. Use a workbook with Formula Trace loaded. If Excel asks which action owns a shortcut, choose the Formula Trace command to try it. The Home ribbon also includes **Explore Formula** and **Toggle Formula Map**. Worksheet shortcut assignments can be edited in the pane under **Keyboard shortcuts** on supported Excel versions.
+<details>
+<summary>Reproduce the navigation and formatting checks on a disposable copy of the sample</summary>
 
 | Action | Expected result |
 | --- | --- |
@@ -111,26 +202,28 @@ Close the earlier launcher and its sample workbook before starting this build. U
 
 Each preview activates its worksheet and selects the cell or block. Desktop builds can scroll an offscreen reference into view. The status line identifies any hidden or protected cells Excel cannot select.
 
-If you click another cell while tracing, Formula Trace clears the tint and leaves that selection in place while it brings the keyboard back to the explorer. **Escape** closes and returns to the opening selection. **Enter** closes and keeps the clicked cell. To keep working in the grid, close the explorer first.
+To test worksheet focus in the floating window, start from **Summary!B2**, open a trace and press **Escape**. Repeat, click **A5**, press **Down**, then **Escape**. Down should move to A6. Both Escapes should close the trace and return to B2.
 
-**If Escape doesn’t close the pane**, check the version under **Keyboard shortcuts**. For 0.2.1, reload the add-in from its menu or save your work and restart Excel if an older version is open. Check whether a ribbon shortcut utility is using Escape. If Excel keeps keyboard focus, finish editing the cell and press **Control+Option+B** on Mac or **Ctrl+Alt+B** on Windows to close and return. [Excel worksheet shortcuts need a modifier](https://learn.microsoft.com/en-us/office/dev/add-ins/design/keyboard-shortcuts#guidelines-for-custom-key-combinations). To restore a customized shortcut, clear its field under **Keyboard shortcuts** and save.
+</details>
 
-The map uses a snapshot of the active sheet. Toggle off and on to refresh after edits. The rules are saved with the workbook when you save a mapped sheet. Colors and enabled categories are editable in **Map colors** and take effect on the next application. Formula categories compare relative R1C1 formulas to the formula immediately above and to the left. Unique formulas can be marked as cross-sheet, external, or literal-only. The map preserves the cell’s base fill and removes its own conditional-format rules on the second toggle.
-
-The explorer uses one task pane. It traces a cell, a contiguous block or a disjoint worksheet selection in the active workbook and pages through all direct reference areas returned by Excel, 100 explorer rows at a time. The first 100 area values are prefetched. Later values load as you browse. The default view lists cell and range references. The optional formula tree parses common operators, parentheses, and function calls. Excel supplies values for the root and traced cells. Full intermediate-expression evaluation, in-tree editing, tracing into other workbooks, mapping grouped sheets, and version comparison are outside this build. Ctrl+Backspace is handled inside the explorer; the default return shortcut from the grid is Ctrl+Alt+B.
+See [TESTING.md](TESTING.md#evidence-and-release-checks) for release-specific results, including which steps ran in Excel and which used a simulated Office host.
 
 ## Verification and source
 
-For development, run `npm ci`. Run `npm run build:portable` to rebuild the compiled pane and bundled localhost certificate helper. Run `npm test` to compile TypeScript and execute the Office adapter and navigation tests against a simulated Excel host. Run `npx playwright install webkit` and `npm run test:browser` for the compiled pane’s keyboard test with a simulated Office host. Run `npm run validate` to submit the development manifest to Microsoft's validator.
+Use Node.js 22 or later and run `npm ci`. Run `npm run build:portable` to rebuild the compiled pane and localhost certificate helper. Run `npm test` for TypeScript and unit tests. Install WebKit with `npx playwright install webkit`, then run `npm run test:browser` for keyboard and layout checks. The optional `npm run validate` submits the development manifest to Microsoft’s validator.
 
 ### Build the Mac installer
 
-On a Mac with the macOS SDK and Apple’s Command Line Tools, run `npm ci`, `npm run package:mac` and `npm run test:pkg`. The build checks the pinned official Node.js installer’s SHA-256 and Developer ID, extracts its universal runtime and license, and assembles an explicit list of project files. It verifies the synthetic workbook before including it. The app and tint helper have ad hoc signatures for local integrity checks. Local builds use ad hoc signing. The published 0.3.6 package carries a Developer ID Installer signature and a stapled notarization ticket.
+The [release download](https://github.com/noahsilv/exceltracer/releases/download/v0.3.7/Formula-Trace-0.3.7.pkg) is signed and notarized. For a local development package, use Apple’s Command Line Tools and the macOS SDK. Run `npm run package:mac` and `npm run test:pkg -- --browser` after the setup above. The build verifies the official Node.js installer’s checksum and signature, the synthetic workbook and the list of included assets.
 
-The sharing ZIP, installer and checksum are in `dist/`. To check a download, put both files in one folder and run `shasum -a 256 -c Formula-Trace-0.2.1-macos-universal-unsigned.pkg.sha256` from that folder. Separate builds may have different checksums. Always use the checksum distributed alongside your copy.
+The local preview and development ZIP in `dist/` are unsigned. For distribution follow the [Developer ID signing and notarization steps](MAC-DIRECT.md#sign-and-notarize-the-installer). Validate a signed release with `npm run test:pkg -- --release --browser`.
+
+To verify your download, put the [SHA-256 file](https://github.com/noahsilv/exceltracer/releases/download/v0.3.7/Formula-Trace-0.3.7.pkg.sha256) beside the package and run `shasum -a 256 -c Formula-Trace-0.3.7.pkg.sha256` in that folder.
+
+```text
+d28d82dec828cca8c4d80a3909c84118289968f448d083bcba65214fec37da6e  Formula-Trace-0.3.7.pkg
+```
 
 The included workbook has synthetic formulas and cached results. To regenerate it, install Python's XlsxWriter and run `python scripts/make_fixture.py` after `npm ci`. Development sideload metadata in the workbook points to this manifest.
 
 The bundled certificate helper uses node-forge under its bundled license. The Windows sample uses workbook sideload metadata from Microsoft’s Office Add-in Scripts templates. Its license is in the third-party directory.
-
-Desktop tests in Excel for Mac 16.115.3 confirmed that Control+Q and Control+Shift+Q open the two trace directions and that arrow keys can follow references between sheets. See [TESTING.md](TESTING.md) for the tested cases, limitations and reproduction steps. The Windows launcher has also been opened in desktop Excel.

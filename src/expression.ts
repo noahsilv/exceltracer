@@ -15,9 +15,12 @@ export function expression(formula: string): Part {
     while (hi > lo && /\s/.test(formula[hi-1])) hi--;
     const raw = formula.slice(lo,hi);
     const leaf: Part = {text:raw || '(omitted)', start:lo, end:hi};
-    if (depth > 45 || !raw) return leaf;
+    // Excel permits 64 nested functions. Allow for operators between
+    // calls while still bounding recursion on malformed input.
+    if (depth > 128 || !raw) return leaf;
     let quote = '', bracket = 0, braces = 0, paren = 0, open = -1, close = -1;
-    let split = -1, size = 0, priority = 99;
+    let priority = 99;
+    const operators:{at:number;op:string}[]=[];
     const commas: number[] = [];
     for (let i = lo; i < hi; i++) {
       const ch = formula[i];
@@ -37,16 +40,37 @@ export function expression(formula: string): Part {
       if (paren !== 0) continue;
       const op = /^(<>|<=|>=|[=<>&+*/^-])/.exec(formula.slice(i,i+2))?.[0];
       if (!op) continue;
-      if ((op === '+' || op === '-') && (i === lo || /[=(,+*/^<>&-]\s*$/.test(formula.slice(lo,i)) ||
-          /(?:^|[^\w.])\d+(?:\.\d*)?E$/i.test(formula.slice(lo,i)))) continue;
+      if (op === '+' || op === '-') {
+        let previous=i-1;
+        while (previous>=lo && /\s/.test(formula[previous])) previous--;
+        if (previous<lo || /[=(,+*/^<>&-]/.test(formula[previous]) ||
+            (/[Ee]/.test(formula[i-1]) && /(?:^|[^\w.])\d+(?:\.\d*)?E$/i.test(formula.slice(lo,i)))) continue;
+      }
       const p = /^[<>=]/.test(op) ? 1 : op === '&' ? 2 : /[+-]/.test(op) ? 3 : /[*\/]/.test(op) ? 4 : 5;
-      if (p <= priority) { split = i; size = op.length; priority = p; }
+      if (p<priority) operators.length=0;
+      if (p<=priority) { operators.push({at:i,op}); priority=p; }
       i += op.length-1;
     }
     if (quote || paren || bracket || braces) return leaf;
-    if (split >= 0) return {...leaf, text:formula.slice(split,split+size), children:[
-      read(lo,split,depth+1),read(split+size,hi,depth+1)
-    ]};
+    // A long run of equal-precedence operators used to spend nearly all
+    // its time rescanning prefixes, then lose spans at the recursion cap.
+    // Show the original operands in order with their operators, without
+    // regrouping, evaluating or changing subtraction/division semantics.
+    if (operators.length>=8) {
+      const same=operators.every(item=>item.op===operators[0].op);
+      const children=[read(lo,operators[0].at,depth+1)];
+      for (let i=0;i<operators.length;i++) {
+        const {at,op}=operators[i];
+        const child=read(at+op.length,operators[i+1]?.at ?? hi,depth+1);
+        if (!same) child.role=op;
+        children.push(child);
+      }
+      return {...leaf,text:same?operators[0].op:'Expression',children};
+    }
+    if (operators.length) {
+      const {at,op}=operators[operators.length-1];
+      return {...leaf,text:op,children:[read(lo,at,depth+1),read(at+op.length,hi,depth+1)]};
+    }
     if ((raw[0]==='+' || raw[0]==='-') && raw.length>1) {
       return {...leaf,text:raw[0],children:[read(lo+1,hi,depth+1)]};
     }

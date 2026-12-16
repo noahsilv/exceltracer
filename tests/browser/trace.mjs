@@ -1,18 +1,68 @@
-import { readFile } from 'node:fs/promises';
-import { once } from 'node:events';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { EventEmitter, once } from 'node:events';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
+import { testLongFormula } from './long-formula.mjs';
+import {verifyVisuals,checkDisclosure,checkNumbers} from './visuals.mjs';
+import {testWindow} from './dialog.mjs';
+import {testMacPanel} from './panel.mjs';
 import { chromium, webkit } from 'playwright';
 import issuer from '../../portable/certificate.cjs';
 import { createPaneServer } from '../../scripts/pane-server.mjs';
 
 let areas=[];
-const server = createPaneServer(issuer.createIdentity(),{update(frame){
+const events=new EventEmitter();
+const overlay={close(){},update(frame){
   areas=frame.areas;
-  if (!areas.length) server.emit('tint-cleared');
+  if (!areas.length) events.emit('tint-cleared');
   return 200;
-}});
-server.listen(0,'localhost');
-await once(server,'listening');
+}};
+
+// With --packaged the test runs inside the extracted app's bundled Node. Start
+// once in an empty profile, restart silently, then run the same key sequences
+// against the actual loopback helper and the app's own pane assets.
+async function startServer() {
+  if (process.argv[2] !== '--packaged') {
+    const server = createPaneServer(issuer.createIdentity(),overlay);
+    server.listen(0,'localhost');
+    await once(server,'listening');
+    return {port:server.address().port,close:()=>server.close()};
+  }
+  const {serveDirect} = await import(pathToFileURL(join(process.argv[3],'scripts/mac-direct.mjs')));
+  const home=await mkdtemp(join(tmpdir(),'Formula Trace WebKit '));
+  const keys=new Map();
+  let active,approved=false,enrollments=0;
+  const config={port:0,home,overlay,
+    vault(op,hash,key){
+      if (op==='put') keys.set(hash,key);
+      if (op==='get') return keys.get(hash);
+      if (op==='drop') keys.delete(hash);
+    },
+    trust:{
+      approve(){approved=true;enrollments++;},
+      verify(){return approved;},
+      revoke(){approved=false;}
+    }
+  };
+  const close=async()=>{
+    try {
+      active?.close();
+      await serveDirect({...config,operation:'remove'});
+      assert.equal(keys.size,0);
+    } finally { await rm(home,{force:true,recursive:true}); }
+  };
+  try {
+    active=await serveDirect({...config,operation:'setup'});
+    active.close();
+    active=await serveDirect({...config,operation:'start'});
+    assert.equal(enrollments,1);
+    return {port:active.port,close};
+  } catch (error) { await close(); throw error; }
+}
+
+const server=await startServer();
 let browser;
 try {
   browser = process.env.CHROMIUM_EXECUTABLE
@@ -33,7 +83,7 @@ try {
           'Office.addin.showAsTaskpane=async()=>{window.showCount++;hostVisibility(true);};'
       }));
       await fresh.route('**/build/pane.js',async route=>{await promise;await route.continue();});
-      await fresh.goto('https://localhost:'+server.address().port,{waitUntil:'commit'});
+      await fresh.goto('https://localhost:'+server.port,{waitUntil:'commit'});
       await fresh.waitForFunction(id=>!!window.commands?.[id],id,{timeout:3500});
       await fresh.evaluate(id=>{window.firstAction=commands[id]();},id);
       resolve();
@@ -45,8 +95,24 @@ try {
     } finally { resolve();await fresh.close(); }
   }
   await page.route('https://appsforoffice.microsoft.com/**', route=>route.fulfill({contentType:'text/javascript',body:host}));
-  await page.goto('https://localhost:'+server.address().port);
+  await page.goto('https://localhost:'+server.port);
   await page.waitForFunction(()=>window.commands?.TraceInputs && document.querySelectorAll('#rows tr').length===3);
+  const appearances=[];
+  for (const [width,height,colorScheme] of [[270,500,'dark'],[304,242,'light'],[350,625,'dark'],[350,625,'light']]) {
+    await page.setViewportSize({width,height});
+    await page.emulateMedia({colorScheme});
+    appearances.push(await page.evaluate(()=>{
+      const root=document.documentElement;
+      const source=document.querySelector('#formula');
+      const controls=document.querySelectorAll('nav button,#view-setting button,#options button,footer button');
+      if (!root.classList.contains('mac-pane') || root.scrollWidth>innerWidth ||
+          [...controls].some(el=>el.scrollWidth>el.clientWidth+1 || el.getBoundingClientRect().right>innerWidth+1) ||
+          document.getElementById('close').getBoundingClientRect().bottom>innerHeight+1)
+        throw Error('Clipped Mac pane controls at '+innerWidth+' x '+innerHeight);
+      return [getComputedStyle(source).backgroundColor,getComputedStyle(source).color];
+    }));
+  }
+  for (const i of [0,1]) assert.notEqual(appearances[2][i],appearances[3][i]);
   async function step(key,address) {
     await page.keyboard.press(key);
     await page.waitForFunction(target=>window.active===target && document.activeElement?.matches('#rows tr[aria-current=true]') &&
@@ -56,6 +122,8 @@ try {
   await page.waitForFunction(()=>document.querySelector('#tint').dataset.mode==='colored');
   assert.deepEqual(areas,[[85,279,45,18,1]]);
   await step('ArrowDown','Cash Flow!B4');
+  await checkDisclosure(page,['true','false','false']);
+  await verifyVisuals(page,'pane','selection');
   await page.waitForFunction(()=>document.querySelector('#tint').dataset.mode==='colored');
   assert.deepEqual(areas,[[85,279,45,18,0]]);
   await step('ArrowDown','Debt!B4');
@@ -77,6 +145,8 @@ try {
   await page.waitForFunction(()=>window.active==='Cash Flow!B2:B3' && document.querySelectorAll('#rows .highlighted').length===2);
   assert.deepEqual(await page.locator('#formula mark').allTextContents(),['B2','B3']);
   await step('ArrowDown','Cash Flow!B2');
+  await checkDisclosure(page,['true','true',null,null,'false']);
+  await verifyVisuals(page,'pane','nested');
   assert.deepEqual(await page.locator('#formula mark').allTextContents(),['B2']);
   assert.equal(await page.locator('#rows .highlighted').count(),0);
   await step('ArrowUp','Cash Flow!B4');
@@ -117,11 +187,20 @@ try {
   await step('ArrowUp','Cash Flow!B4');
   assert.ok((await visibleRows()).includes('Cash Flow!B4'));
   assert.equal(await page.evaluate(()=>document.querySelector('#close').getBoundingClientRect().bottom<=innerHeight),true);
+  // In a short pane the settings sit below the fold. Collapsing them
+  // should restore the whole command bar without changing the selection.
+  await page.locator('#keys summary').click();
+  await page.waitForFunction(()=>document.querySelector('#keys').open && window.scrollY>0);
+  await page.locator('#keys summary').click();
+  await page.waitForFunction(()=>!document.querySelector('#keys').open && window.scrollY===0,undefined,{timeout:3000});
+  assert.equal(await page.evaluate(()=>window.active),'Cash Flow!B4');
+  await page.locator('#rows tr[aria-current=true]').focus();
   await page.setViewportSize({width:350,height:625});
   await step('Home','Summary!B2');
   await page.evaluate(()=>commands.TraceUsers());
   await step('ArrowDown','Cash Flow!B7');
   await step('ArrowDown','Debt!B7');
+  await checkDisclosure(page,['true',null,null]);
   // The host simulates a successful selection and a subsequent loss of pane focus.
   // Each step above requires the application to regain focus and display the right row.
   assert.equal(await page.locator('#target-formula').textContent(),'=IF(Summary!B2>=1,"Pass","Fail")');
@@ -139,7 +218,7 @@ try {
     assert.equal(await page.locator('#highlight').getAttribute('aria-pressed'),'false');
     assert.equal(await page.locator('#rows .highlighted').count(),0);
     assert.equal(await page.locator('#tint').getAttribute('data-mode'),'off');
-    if (areas.length) await once(server,'tint-cleared',{signal:AbortSignal.timeout(2000)});
+    if (areas.length) await once(events,'tint-cleared',{signal:AbortSignal.timeout(2000)});
     assert.deepEqual(areas,[]);
   }
   // Expanding a dependent shows every direct use without discarding the
@@ -152,6 +231,7 @@ try {
   await page.keyboard.press('ArrowRight');
   await page.waitForFunction(()=>document.querySelectorAll('#rows tr').length===5);
   assert.deepEqual(await locations(),['Cash Flow!B2','Cash Flow!B4','Summary!B2','Cash Flow!B7','Debt!B7']);
+  await checkDisclosure(page,['true','true','true',null,null]);
   assert.deepEqual(await page.locator('#rows tr').evaluateAll(rows=>rows.map(row=>row.ariaLevel)),['1','2','3','4','4']);
   await step('ArrowDown','Cash Flow!B7');
   await step('ArrowDown','Debt!B7');
@@ -370,8 +450,19 @@ try {
   assert.deepEqual(await locations(),['Many links!A1','Many links']);
   assert.equal(await page.locator('#rows .group td:first-child').textContent(),'▸B1:B103');
   assert.equal(await page.locator('#rows .group td:nth-child(3)').textContent(),'103 cells');
+  await page.evaluate(()=>{
+    // Close the keyboard editor from the preceding shortcut test so more
+    // than the source and the group header fit in the pane.
+    document.querySelectorAll('details[open]').forEach(item=>item.open=false);
+    window.childCounts=[];
+  });
   await page.evaluate(()=>commands.TraceUsers());
   await rowCount(100);
+  const firstScreen=(await visibleRows()).filter(key=>key.startsWith('Many links!B'));
+  assert.ok(firstScreen.length>=2 && firstScreen.length<25,JSON.stringify(await visibleRows()));
+  await page.waitForFunction(key=>window.childCounts.some(([address])=>address===key),firstScreen.at(-1),{timeout:4000});
+  assert.equal(await page.evaluate(()=>window.childCounts.some(([address])=>/^Many links!B(?:[3-9]\d|10\d)$/.test(address))),false,
+    'a grouped branch must not crawl the rest of the sheet');
   await page.evaluate(()=>commands.TraceUsers());
   await rowCount(2);
   await pairedCommand(true,true);
@@ -390,6 +481,9 @@ try {
   await rowCount(100);
   await page.locator('#next-page').click();
   await page.waitForFunction(()=>window.active==='Many links!B99' && document.activeElement?.matches('#rows tr'));
+  await page.waitForFunction(()=>window.childCounts.some(([key])=>key==='Many links!B99'),undefined,{timeout:4000});
+  assert.equal(await page.evaluate(()=>window.childCounts.filter(([key])=>key==='Many links!B1').length),1,
+    'returning to an already checked row should reuse the answer for this trace');
   await step('ArrowUp','Many links!B98');
   assert.equal(await page.locator('#rows tr').count(),100);
   assert.ok((await visibleRows()).includes('Many links!B98'));
@@ -414,6 +508,7 @@ try {
   // Keep the branch open and its source formula correct while toggling
   // the optional expression view. The sibling remains keyboard accessible.
   await page.evaluate(()=>{manualSelection('Summary!B2');return commands.TraceInputs();});
+  await checkDisclosure(page,['true','false','false']);
   await page.locator('#rows tr').nth(1).locator('.twisty').click();
   await page.waitForFunction(()=>document.querySelectorAll('#rows tr').length===5 && window.active==='Cash Flow!B4');
   await page.locator('#expression-view').check();
@@ -584,9 +679,59 @@ try {
   }
   await page.keyboard.press('Escape');
   await closedAt('Summary!B2');
+  // Simulate an Excel response from a previous selection. A pending
+  // discovery must never give a new trace a stale control or change focus.
+  await page.evaluate(()=>{
+    window.childCounts=[];
+    window.originalRun=Excel.run;
+    Excel.run=fn=>window.originalRun(ctx=>{
+      const sync=ctx.sync;
+      ctx.sync=async()=>{
+        const count=window.childCounts.length;
+        if (count===1 && !window.releaseCount) {
+          await new Promise(resolve=>{window.releaseCount=resolve;});
+        }
+        await sync();
+      };
+      return fn(ctx);
+    });
+    manualSelection('Summary!B2');
+    return commands.TraceInputs();
+  });
+  await page.waitForFunction(()=>typeof window.releaseCount==='function');
+  assert.equal(await page.locator('#rows tr').nth(1).getAttribute('aria-expanded'),null);
+  // A slow background read must not hold the selection or Escape hostage.
+  await page.keyboard.press('ArrowDown');
+  await page.waitForFunction(()=>window.active==='Cash Flow!B4',undefined,{timeout:2000});
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(()=>!window.visible && window.active==='Summary!B2',undefined,{timeout:2000});
+  await page.evaluate(()=>{
+    Excel.run=window.originalRun;
+    window.releaseCount();
+  });
+  await closedAt('Summary!B2');
+  await page.evaluate(()=>commands.TraceUsers());
+  await page.waitForFunction(()=>window.childCounts.some(([address])=>address==='Debt!B7'));
+  await checkDisclosure(page,['true',null,null]);
+  assert.equal(await page.evaluate(()=>window.active),'Summary!B2');
+  await page.keyboard.press('Escape');
+  await closedAt('Summary!B2');
+  // Constant source with no links has no disclosure and no list toggle.
+  await page.evaluate(()=>{manualSelection('Debt!B3');return commands.TraceInputs();});
+  await checkDisclosure(page,[null]);
+  assert.equal(await page.locator('#list').isVisible(),false);
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('No direct precedents for Debt!B3.'));
+  assert.equal(await page.evaluate(()=>window.active),'Debt!B3');
+  await page.keyboard.press('Escape');
+  await closedAt('Debt!B3');
+  await checkNumbers(page,async()=>page,'pane');
+  await testLongFormula(page,async()=>page,'Right pane');
   assert.deepEqual(errors,[]);
   console.log('Browser trace passed with simulated Office selection and real pane keyboard events.');
+  await testWindow(browser,'https://localhost:'+server.port,host);
+  await testMacPanel(browser,host,process.argv[2]==='--packaged'?process.argv[3]:undefined);
 } finally {
   await browser?.close();
-  server.close();
+  await server.close();
 }

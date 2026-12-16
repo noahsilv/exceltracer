@@ -17,6 +17,9 @@ window.manualSelection = key => {
   onSelection?.();
 };
 const sample = {
+  // Empty cells used to verify that a worksheet click and Down retain grid focus.
+  'Summary!A5': ['', '', []],
+  'Summary!A6': ['', '', []],
   'Summary!B2': ["='Cash Flow'!B4/Debt!B4", '1.50x', ['Cash Flow!B4', 'Debt!B4']],
   'Cash Flow!B4': ['=B2-B3', '150', ['Cash Flow!B2', 'Cash Flow!B3']],
   'Debt!B4': ['=B2+B3', '100', ['Debt!B2', 'Debt!B3']],
@@ -44,6 +47,7 @@ sample['Group demo!A1']=['=SUM('+sparse.map(k=>k.replace('North Team',"'North Te
 sample['Group demo!A2']=["=SUM('North Team'!D1:D103)",'5356',['North Team!D1:D103']];
 for (let i=1;i<=103;i++) sample['North Team!D'+i]=[i,String(i),[]];
 let empty = false;
+window.childCounts=[];
 
 function sheet(id) {
   return {
@@ -65,9 +69,12 @@ function group(items) {
   };
 }
 
-function related(keys) {
+function related(keys,key,mode) {
   if (!keys.length) empty = true;
-  return {ranges: {items: keys.map(range), load() {}}};
+  return {ranges: {items: keys.map(range), load() {}, getCount(){
+    window.childCounts.push([key,mode]);
+    return {value:keys.length};
+  }}};
 }
 
 function range(key) {
@@ -89,8 +96,8 @@ function range(key) {
       document.activeElement?.blur();
       onSelection?.();
     },
-    getDirectPrecedents: () => related(key==='Cash Flow!B4'?['Cash Flow!B2:B3']:precedents),
-    getDirectDependents: () => related(Object.keys(sample).filter(k => sample[k][2].includes(key)))
+    getDirectPrecedents: () => related(key==='Cash Flow!B4'?['Cash Flow!B2:B3']:precedents,key,'inputs'),
+    getDirectDependents: () => related(Object.keys(sample).filter(k => sample[k][2].includes(key)),key,'dependents')
   };
 }
 
@@ -138,9 +145,12 @@ window.Excel = {
       }}
     },
     async sync() {
+      // Errors belong to the request sent now. A simultaneous highlight
+      // round trip must not consume an empty child-count result.
+      const missing=empty;
+      empty=false;
       await new Promise(resolve => setTimeout(resolve, 2));
-      if (empty) {
-        empty = false;
+      if (missing) {
         throw Object.assign(Error('No results'), {code: 'ItemNotFound'});
       }
     }
