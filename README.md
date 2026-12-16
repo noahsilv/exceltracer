@@ -1,6 +1,6 @@
 # Formula Trace for Excel on Mac
 
-> **[Download Formula Trace 0.3.6 for Mac](https://github.com/noahsilv/exceltracer/raw/refs/heads/main/installers/Formula-Trace-0.3.6.pkg)** · Intel and Apple silicon · macOS 14 or later
+> **[Download Formula Trace 0.3.6 for Mac](https://github.com/noahsilv/exceltracer/releases/download/v0.3.6/Formula-Trace-0.3.6.pkg)** · Intel and Apple silicon · macOS 14 or later
 >
 > Open the downloaded package in Finder and follow Installer. Apple notarized this Developer ID–signed build. The SHA-256 checksum is `06b864ead992a0acd3c001178977c64176a278a146029cc98186494ae1cb8e8d`.
 
@@ -25,21 +25,17 @@ Select a cell in Excel and press **Control+Q** to see what feeds it or **Control
 
 ## Install on a Mac
 
-### Earlier unsigned preview and source build (0.2.1)
-
-**Share the preview** — Send `Formula-Trace-0.2.1-mac-share.zip` through an approved channel. It contains `Start Here.txt`, the universal `.pkg` and its `.sha256` file. The [Mac build](#build-the-mac-installer) creates the archive in `dist/`. The GitHub source ZIP contains project files and portable launchers.
+**[Download the signed and notarized Formula Trace 0.3.6 installer](https://github.com/noahsilv/exceltracer/releases/download/v0.3.6/Formula-Trace-0.3.6.pkg).**
 
 **Requirements** — macOS 14 or later, Intel or Apple silicon, and Microsoft 365 desktop Excel with developer add-ins enabled. The installer includes a private Node.js runtime, a compiled highlight helper and a synthetic sample. Recipients need no Terminal, Node installation or Xcode.
 
-**Unsigned preview** — The package has no Apple Developer ID signature or notarization. Gatekeeper or a managed Mac may block installation. Respect those protections and use an approved deployment route. A checksum verifies that the download matches the published bytes. It cannot verify the publisher.
-
-1. Extract the sharing ZIP and quit any older Formula Trace launcher. Save your work before restarting Excel. Double-click the `.pkg` and follow Installer. It installs only `~/Applications/Formula Trace.app` for your account. There are no install scripts or login items.
+1. Download the package and quit any older Formula Trace launcher. Save your work before restarting Excel. Double-click the `.pkg` and follow Installer. It installs only `~/Applications/Formula Trace.app` for your account. There are no install scripts or login items.
 2. In Finder choose **Go → Home → Applications**. Open **Formula Trace** and click **Start Formula Trace**. If you already installed its Excel manifest, check **Start the server only** first. Start runs `https://localhost:3000`. Approve the **Formula Trace localhost** Keychain prompt only if permitted.
 3. If the app reports a protected folder and Formula Trace is missing, follow the [Finder instructions](#if-macos-protects-excels-folder). Restart Excel after adding the manifest.
 4. Choose **Open sample in Excel** to create a disposable copy. In Excel, choose **Home → Add-ins → Formula Trace**. Select **Summary!B2** and press **Control+Q**. Down visits Cash Flow!B4 and Debt!B4. Escape closes at Summary!B2. **Control+Shift+Q** traces dependents.
 5. Keep Formula Trace open while using Excel. Click **Stop** or quit the app to close the server and remove its session certificate. Escape in the explorer closes the trace while leaving the launcher available.
 
-To remove the preview, stop it, quit the app, and move the app to the Trash. Once Excel is closed, remove only the Formula Trace manifest described below. A public certificate receipt can remain under `~/Library/Application Support/Formula Trace` for recovery after an unexpected exit. The private key stays in memory.
+To remove Formula Trace, stop it, quit the app, and move the app to the Trash. Once Excel is closed, remove only the Formula Trace manifest described below. A public certificate receipt can remain under `~/Library/Application Support/Formula Trace` for recovery after an unexpected exit. The private key stays in memory.
 
 **Try the arrows.** On **Summary!B2**, press **Control+Q**, then **Down → Right**. The pane keeps Summary and Debt visible and opens Cash Flow!B4 to show B2 (200) and B3 (50). Press **Down** twice and then **Up** three times to return to Summary!B2. You can also click a row’s triangle to open or close it. Links load one branch at a time. A return arrow marks a circular link back to an ancestor.
 
@@ -129,7 +125,7 @@ For development, run `npm ci`. Run `npm run build:portable` to rebuild the compi
 
 ### Build the Mac installer
 
-On a Mac with the macOS SDK and Apple’s Command Line Tools, run `npm ci`, `npm run package:mac` and `npm run test:pkg`. The build checks the pinned official Node.js installer’s SHA-256 and Developer ID, extracts its universal runtime and license, and assembles an explicit list of project files. It verifies the synthetic workbook before including it. The app and tint helper have ad hoc signatures for local integrity checks. The `.pkg` itself is unsigned.
+On a Mac with the macOS SDK and Apple’s Command Line Tools, run `npm ci`, `npm run package:mac` and `npm run test:pkg`. The build checks the pinned official Node.js installer’s SHA-256 and Developer ID, extracts its universal runtime and license, and assembles an explicit list of project files. It verifies the synthetic workbook before including it. The app and tint helper have ad hoc signatures for local integrity checks. Local builds use ad hoc signing. The published 0.3.6 package carries a Developer ID Installer signature and a stapled notarization ticket.
 
 The sharing ZIP, installer and checksum are in `dist/`. To check a download, put both files in one folder and run `shasum -a 256 -c Formula-Trace-0.2.1-macos-universal-unsigned.pkg.sha256` from that folder. Separate builds may have different checksums. Always use the checksum distributed alongside your copy.
 
