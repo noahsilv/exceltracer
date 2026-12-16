@@ -1,8 +1,8 @@
 # Formula Trace for Excel on Mac
 
-> **[Download Formula Trace 0.3.2 for Mac](https://github.com/noahsilv/exceltracer/releases/download/v0.3.2-preview.1/Formula-Trace-0.3.2-mac-share.zip)** · [Setup guide](https://github.com/noahsilv/exceltracer/blob/v0.3.2-preview.1/README.md#install-on-a-mac) · [Release notes and checksums](https://github.com/noahsilv/exceltracer/releases/tag/v0.3.2-preview.1)
+> **[Download Formula Trace 0.3.6 for Mac](https://github.com/noahsilv/exceltracer/raw/refs/heads/main/installers/Formula-Trace-0.3.6.pkg)** · Intel and Apple silicon · macOS 14 or later
 >
-> This unsigned prerelease adds a movable trace window with a Liquid Glass title bar on macOS 26 and later. It runs on macOS 14 or later with Microsoft 365 desktop Excel and developer add-ins enabled. The source and instructions below cover 0.2.1.
+> Open the downloaded package in Finder and follow Installer. Apple notarized this Developer ID–signed build. The SHA-256 checksum is `06b864ead992a0acd3c001178977c64176a278a146029cc98186494ae1cb8e8d`.
 
 Select a cell in Excel and press **Control+Q** to see what feeds it or **Control+Shift+Q** to see which formulas use it. Follow references across worksheets with the arrow keys. **Escape** closes the explorer and returns to the original selection, even after a drill-down.
 
@@ -24,6 +24,8 @@ Select a cell in Excel and press **Control+Q** to see what feeds it or **Control
 [Install on a Mac](#install-on-a-mac) · [Run on Windows](#run-on-windows) · [Review and test results](TESTING.md)
 
 ## Install on a Mac
+
+### Earlier unsigned preview and source build (0.2.1)
 
 **Share the preview** — Send `Formula-Trace-0.2.1-mac-share.zip` through an approved channel. It contains `Start Here.txt`, the universal `.pkg` and its `.sha256` file. The [Mac build](#build-the-mac-installer) creates the archive in `dist/`. The GitHub source ZIP contains project files and portable launchers.
 
