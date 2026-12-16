@@ -69,6 +69,18 @@ test('native panel rejects cross-origin, malformed, stale and competing sessions
   assert.equal((await request('events')).status,410);
 });
 
+test('viewport messages are bounded and coalesced without dropping navigation',async t=>{
+  const {request,input,open}=fixture(t);
+  await open();
+  for (const args of [{last:2},{index:2,last:0},{index:0,last:100},{index:1,last:1.5},{index:-1,last:1}])
+    input('viewport',{revision:1,...args});
+  input('ArrowDown');
+  for (let i=0;i<98;i++) input('viewport',{revision:2,index:i,last:i+2,irrelevant:'omit'});
+  const result=JSON.parse((await request('events')).value);
+  assert.deepEqual(result,[{action:'ArrowDown',repeat:false},{action:'viewport',revision:2,index:97,last:99,repeat:false}]);
+  await request('close');
+});
+
 test('one event wait per trace, bounded queue, immediate Escape and shutdown cleanup',async t=>{
   const {request,input,open,panel}=fixture(t);
   await open();

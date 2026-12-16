@@ -136,6 +136,40 @@ export function traceTree(trace, mode) {
     const used = new Set();
     const areas = trace.related.map(r => bounds(r.label));
     const coverage = new Map();
+    // Index individual cells once. Looking through every Excel link for
+    // every formula term becomes quadratic on long, sparse calculations.
+    // Only multi-cell ranges need a containment test. Preserve Excel's first
+    // match if an overlapping range appears before an individual cell.
+    const sheets = new Map();
+    const cellKey = (address, box) => box && size(box) === 1 ? cellName(box.left, box.top) : plain(address);
+    if (mode === 'inputs' && trace.formula)
+        trace.related.forEach((link, index) => {
+            const name = link.sheet.toUpperCase(), box = areas[index];
+            let table = sheets.get(name);
+            if (!table)
+                sheets.set(name, table = { cells: new Map(), blocks: [] });
+            if (box && size(box) > 1)
+                table.blocks.push({ index, box });
+            else {
+                const key = cellKey(link.label, box);
+                if (!table.cells.has(key))
+                    table.cells.set(key, index);
+            }
+        });
+    function match(sheet, address, box) {
+        const table = sheets.get(sheet.toUpperCase());
+        if (!table)
+            return -1;
+        const index = table.cells.get(cellKey(address, box)) ?? -1;
+        if (box)
+            for (const block of table.blocks) {
+                if (index >= 0 && block.index >= index)
+                    break;
+                if (encloses(block.box, box))
+                    return block.index;
+            }
+        return index;
+    }
     function related(i) {
         const r = trace.related[i];
         return { title: r.label, location: r.sheet + '!' + r.label, value: r.value || undefined,
@@ -152,8 +186,7 @@ export function traceTree(trace, mode) {
         const sheet = bang < 0 ? trace.sheet : word.slice(0, bang).replace(/^'|'$/g, '').replace(/''/g, "'");
         const addr = plain(word.slice(bang + 1));
         const box = bounds(addr);
-        const i = trace.related.findIndex((r, index) => r.sheet.toUpperCase() === sheet.toUpperCase() &&
-            (plain(r.label) === addr || (box && areas[index] && encloses(areas[index], box))));
+        const i = match(sheet, addr, box);
         if (i >= 0) {
             const r = trace.related[i];
             if (plain(r.label) === addr)
@@ -210,6 +243,9 @@ export class TraceOutline {
         this.mode = mode;
         this.branches = new WeakMap();
         this.collapsed = new Set();
+        // Keep hints in this trace only. A cell can have no direct references
+        // and still have real children in the formula tree (e.g. =2+3).
+        this.hints = new Map();
         this.root = this.attach(trace).root;
     }
     attach(trace, row) {
@@ -232,6 +268,8 @@ export class TraceOutline {
             if (item.group?.kind === 'sheet')
                 this.collapse(item);
         this.branches.set(root, branch);
+        this.remember(root, false, items.length > 0);
+        this.remember(root, true, branch.components.length > 0);
         this.collapsed.delete(root);
         return branch;
     }
@@ -250,6 +288,25 @@ export class TraceOutline {
     children(row, components) {
         const loaded = this.loaded(row);
         return loaded ? (components ? loaded.components : loaded.items) : row.group?.members || row.children;
+    }
+    hintKey(ref, components) {
+        return JSON.stringify([ref.sheetId, plain(ref.address), components]);
+    }
+    remember(row, components, present) {
+        if (row.ref)
+            this.hints.set(this.hintKey(row.ref, components), present);
+    }
+    // Undefined means Excel has not confirmed any children. Never advertise
+    // a disclosure control for an unverified link or a known terminal node.
+    disclosure(row, components) {
+        const children = this.children(row, components);
+        if (this.loaded(row) || children?.length)
+            return !!children?.length;
+        if (row.group)
+            return row.group.kind === 'range' && !row.group.members && size(row.group.box) > 1;
+        if (!row.ref)
+            return false;
+        return this.hints.get(this.hintKey(row.ref, components));
     }
     // Switching between expression parts and links can introduce a folded
     // parent. Reopen only the path to the current row, without loading anything.
@@ -325,7 +382,7 @@ export class TraceOutline {
             const circular = !!key && path.has(key);
             const loaded = this.loaded(row);
             const children = this.children(row, components);
-            const expandable = !circular && (!!row.group || !!children?.length || (!!row.ref && !loaded));
+            const expandable = !circular && this.disclosure(row, components) === true;
             const expanded = expandable && !!children?.length && !this.collapsed.has(row);
             const branch = expanded && loaded ? loaded : owner;
             entries.push({ row, depth, parent, owner, branch, expanded, expandable, circular });

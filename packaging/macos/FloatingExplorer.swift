@@ -111,7 +111,9 @@ private final class TracePanel: NSPanel {
 final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDelegate, NSWindowDelegate {
     let token: String
     private let root: URL
+    private let workspace: NotificationCenter
     private let send: (String) -> Void
+    private let clearShading: () -> Void
     private var panel: TracePanel?
     private var web: WKWebView?
     private var controls: TraceToolbar?
@@ -120,13 +122,17 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
     private var displayed=false
     private var otherApp=false
     private var returning=false
+    var showsTrace:Bool { displayed && !closing && !returning && !otherApp && panel?.isVisible==true }
     private static var excel:NSRunningApplication? {
         NSRunningApplication.runningApplications(withBundleIdentifier:"com.microsoft.Excel").first
     }
 
-    init(token:String,root:URL,send:@escaping (String)->Void) {
+    init(token:String,root:URL,workspace:NotificationCenter = NSWorkspace.shared.notificationCenter,
+         clearShading:@escaping ()->Void = {},send:@escaping (String)->Void) {
         self.token=token
         self.root=root
+        self.workspace=workspace
+        self.clearShading=clearShading
         self.send=send
     }
 
@@ -235,10 +241,9 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
         if abs(window.frame.maxX-initial.maxX)<1 && abs(window.frame.maxY-initial.maxY)<1 {
             window.setAccessibilityHelp("Starts at the top right of Excel. Drag the title bar to move the trace.")
         }
-        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(activation(_:)),
+        workspace.addObserver(self,selector:#selector(activation(_:)),
             name:NSWorkspace.didActivateApplicationNotification,object:nil)
         escapeShortcut.pressed={ [weak self] in self?.onEscape() }
-        let workspace=NSWorkspace.shared.notificationCenter
         for event in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.willSleepNotification,
                       NSWorkspace.screensDidSleepNotification] {
             workspace.addObserver(self,selector:#selector(suspendShortcut(_:)),name:event,object:nil)
@@ -451,6 +456,9 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
 
     private func hideAndReturn() {
         clearShortcut()
+        // Excel can be busy when Escape arrives. Remove visible rectangles
+        // now, without waiting for the worksheet round trip.
+        if !returning { clearShading() }
         let restore = !returning && !otherApp && displayed && NSApp.isActive &&
             (NSApp.keyWindow===panel || NSApp.keyWindow == nil) && NSApp.modalWindow == nil &&
             NSWorkspace.shared.frontmostApplication?.processIdentifier==ProcessInfo.processInfo.processIdentifier &&
@@ -506,6 +514,7 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
         if Self.workbook()?.id != owner {
             closing=true
             clearShortcut()
+            clearShading()
             panel?.orderOut(nil)
             send(#"{"action":"inactive"}"#)
         }
@@ -530,6 +539,7 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
             if !otherApp { send(#"{"action":"pause-tint"}"#) }
             otherApp=true
             clearShortcut()
+            clearShading()
             panel?.orderOut(nil)
         }
     }
@@ -545,7 +555,7 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
     }
     func close() {
         closing=true
-        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        workspace.removeObserver(self)
         escapeShortcut.stop()
         hideAndReturn()
         web?.configuration.userContentController.removeScriptMessageHandler(forName:"formulaTracePanel")
@@ -593,7 +603,11 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
         // a window, looking up Excel, reading a Keychain or connecting online.
         guard let display=NSScreen.screens.first else { return false }
         var messages=[String]()
-        let explorer=FloatingExplorer(token:"test",root:path) { messages.append($0) }
+        var clears=0
+        // Test panels have a synthetic owner. Real app switches during the
+        // run must not issue pause-tint or inactive before WebKit's ready.
+        let explorer=FloatingExplorer(token:"test",root:path,workspace:NotificationCenter(),
+                                      clearShading:{ clears+=1 }) { messages.append($0) }
         explorer.prepare(target:(id:1,frame:display.visibleFrame),screen:display,html:content)
         defer { explorer.close() }
         func until(_ finished:()->Bool) -> Bool {
@@ -604,7 +618,7 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
         guard until({ !messages.isEmpty }),messages.first?.contains("ready")==true,
               let window=explorer.panel,let view=explorer.web,!window.isVisible,
               !view.configuration.websiteDataStore.isPersistent else {
-            print("Embedded panel did not become ready")
+            print("Embedded panel did not become ready. First test message:",messages.first ?? "none")
             return false
         }
         guard let controls=explorer.controls,controls.checkControls(in:window),
@@ -638,7 +652,7 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
         var passed:Bool?
         view.callAsyncJavaScript("""
             const flags=window.traceReceive(payload)
-            return flags?.dependents===false && flags.back===false &&
+            const compact=flags?.dependents===false && flags.back===false &&
               document.querySelector('#rows tr[aria-current=true] td:nth-child(3)')?.textContent === 'Summary!B2' &&
               document.querySelector('#rows tr[aria-current=true] td:last-child')?.textContent === '1.50x' &&
               document.querySelector('#step')?.textContent === 'Summary!B2' &&
@@ -647,6 +661,58 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
               document.querySelector('mark')?.textContent === '=<safe>' && !document.querySelector('safe') &&
               typeof Office === 'undefined' && !document.querySelector('script[src]') &&
               document.querySelector('#close').getBoundingClientRect().right <= innerWidth
+            if (!compact) return false
+            const field=document.getElementById('formula'), shortHeight=field.clientHeight
+            const long=JSON.parse(payload)
+            // Reuse an expanded row in the actual AppKit WebView. A
+            // terminal cell has neither a symbol nor an expansion state.
+            const mixed=JSON.parse(payload)
+            mixed.revision++
+            mixed.rows=['0.50','12.50%','(12.00)','1,250.25'].map((number,i)=>({
+              cells:['C'+(i+1),'',number,'Summary!C'+(i+1)],level:2,
+              expanded:i===1?'false':null,arrow:i===1?'▸':'',active:i===0,source:false
+            }))
+            window.traceReceive(JSON.stringify(mixed))
+            const bounds=el=>{
+              const text=document.createRange()
+              text.selectNodeContents(el)
+              return text.getBoundingClientRect()
+            }
+            const edge=bounds(document.querySelector('thead th:last-child')).right
+            for(const [i,r] of [...document.querySelectorAll('#rows tr')].entries()) {
+              if (r.querySelector('.twisty').textContent!==(i===1?'▸':'') ||
+                  r.hasAttribute('aria-expanded')!==(i===1)) return false
+              const address=bounds(r.cells[0].lastChild), value=bounds(r.cells[3])
+              if (Math.abs(value.right-edge)>.5 || Math.abs(address.top-value.top)>.5) return false
+            }
+            const sheet="Forecast cash flow (North East)"
+            const refs=Array.from({length:198},(_,i)=>"'"+sheet+"'!$A$"+(i+1))
+            const last=refs.pop()
+            long.formula=[['=SUM(N("'+'x'.repeat(171)+'"),'+refs.join(',')+',',false],[last,true],[')',false]]
+            long.target='=198+'+Array(6).fill('N("'+'y'.repeat(220)+'")').join('+')
+            long.rows=Array.from({length:100},(_,i)=>({
+              cells:['A'+(i+99),'',String(i+99),sheet+'!A'+(i+99)],level:2,
+              expanded:null,arrow:'',active:i===99,source:false,group:false,marked:false
+            }))
+            long.revision=mixed.revision+1
+            long.previous=true
+            window.traceReceive(JSON.stringify(long))
+            if (document.querySelector('#rows tr[aria-expanded],#rows .twisty:not(:empty)')) return false
+            const target=document.getElementById('target-formula'), list=document.getElementById('scroll')
+            const mark=field.querySelector('mark').getClientRects()[0]
+            const row=list.querySelector('tr[aria-current=true]').getBoundingClientRect()
+            const area=field.getBoundingClientRect(), table=list.getBoundingClientRect()
+            if (field.textContent.length!==8192 || field.clientHeight<=shortHeight ||
+                field.scrollTop<=0 || mark.top<area.top-1 || mark.bottom>area.bottom+1 ||
+                target.scrollHeight<=target.clientHeight || list.scrollTop<=0 ||
+                row.top<table.top+list.querySelector('thead').offsetHeight-1 || row.bottom>table.bottom+1 ||
+                document.querySelector('footer').getBoundingClientRect().bottom>innerHeight+1 ||
+                document.documentElement.scrollWidth>innerWidth+1) return false
+            field.scrollTop=50
+            target.scrollTop=65
+            long.tint='Color paused'
+            window.traceReceive(JSON.stringify(long))
+            return field.scrollTop===50 && target.scrollTop===65
             """,arguments:["payload":model],in:nil,in:.page) { result in
                 switch result {
                 case .success(let output): passed=output as? Bool ?? false
@@ -668,9 +734,9 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
         window.sendEvent(down)
         window.sendEvent(up)
         window.cancelOperation(nil)
-        guard explorer.closing,!window.isVisible,
+        guard explorer.closing,!window.isVisible,clears==1,
               messages.filter({$0.contains("escape")}).count==1 else { return false }
-        print("Verified isolated WebKit renderer, scoped Escape eligibility, local Escape and upper-right placement on primary, offset and clipped displays.")
+        print("Verified embedded WebKit with 8,192 characters, separate scroll regions, scoped Escape, local Escape and upper-right placement.")
         return true
     }
     #endif

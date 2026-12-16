@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { testLongFormula } from './long-formula.mjs';
+import {verifyVisuals,checkDisclosure,checkNumbers} from './visuals.mjs';
 
 // Two separate WebKit pages, with only the same Office messages available to
 // each side. The dialog has no Excel object and no direct DOM access to the pane.
@@ -111,10 +113,14 @@ window.Office={
     await at('Summary!B2');
     await win.keyboard.press('ArrowDown');
     await at('Cash Flow!B4');
+    await checkDisclosure(win,['true','false','false']);
+    await verifyVisuals(win,'dialog','selection');
     await win.keyboard.press('ArrowRight');
     await win.waitForFunction(()=>document.querySelectorAll('#rows tr').length===5);
     await win.keyboard.press('ArrowDown');
     await at('Cash Flow!B2');
+    await checkDisclosure(win,['true','true',null,null,'false']);
+    await verifyVisuals(win,'dialog','nested');
     await win.keyboard.press('ArrowUp');
     await at('Cash Flow!B4');
     await win.getByRole('button',{name:'Right pane',exact:true}).click();
@@ -181,6 +187,11 @@ window.Office={
     await pane.evaluate(()=>commands.TraceUsers());
     await pane.waitForFunction(()=>window.visible && document.querySelector('#dependents').getAttribute('aria-pressed')==='true');
     assert.equal(count,7);
+    await pane.locator('#close').click();
+    await pane.waitForFunction(()=>!window.visible);
+    await pane.evaluate(()=>localStorage.setItem('formulaTrace.explorerView','window'));
+    await checkNumbers(pane,async()=>{await opened();return win;},'dialog');
+    await testLongFormula(pane,async()=>{await opened();return win;},'Office dialog');
     assert.deepEqual(errors,[]);
     console.log('Wide dialog passed cross-sheet navigation, docking, remembered view, Escape, Enter, native close and fallback.');
   } finally { await context.close(); }

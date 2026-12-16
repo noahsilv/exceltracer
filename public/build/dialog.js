@@ -12,10 +12,10 @@ const macToolbar = !!native && document.body.hasAttribute('data-mac-toolbar');
 const cellOrder = macToolbar ? [0, 1, 3, 2] : [0, 1, 2, 3];
 let latest;
 let ready = false, closing = false, previousActive = -1;
-function send(action, index, repeat = false) {
+function send(action, index, repeat = false, last) {
     if (!ready || closing)
         return;
-    const item = { action, index, repeat };
+    const item = { action, index, repeat, last };
     if (index !== undefined)
         item.revision = latest?.revision;
     try {
@@ -54,8 +54,56 @@ function rowAt(index) {
     tr.ondblclick = () => send('drill', index);
     return tr;
 }
+// Report only row numbers. The hidden Office pane cannot measure the
+// floating window. Ignore intermediate scroll positions and stale pages.
+let visibleRequest = 0, reported = '';
+function reportVisible() {
+    if (visibleRequest || closing || !latest)
+        return;
+    visibleRequest = requestAnimationFrame(() => {
+        visibleRequest = 0;
+        if (!latest || closing)
+            return;
+        const scroll = element('scroll');
+        const top = scroll.getBoundingClientRect().top + scroll.clientTop;
+        const head = scroll.querySelector('thead').getBoundingClientRect().height;
+        let first = -1, last = -1;
+        for (let i = 0; i < body.rows.length; i++) {
+            const r = body.rows[i].getBoundingClientRect();
+            if (r.top >= top + scroll.clientHeight)
+                break;
+            if (r.bottom <= top + head)
+                continue;
+            if (first < 0)
+                first = i;
+            last = i;
+        }
+        const current = latest.revision + ':' + first + ':' + last;
+        if (first < 0 || current === reported)
+            return;
+        reported = current;
+        send('viewport', first, false, last);
+    });
+}
+element('scroll').addEventListener('scroll', reportVisible, { passive: true });
+function writeLocation(node, text) {
+    const split = macToolbar ? text.lastIndexOf('!') : -1;
+    if (split < 1) {
+        node.textContent = text;
+        return;
+    }
+    const label = document.createElement('span');
+    const sheet = document.createElement('span');
+    label.className = 'location';
+    sheet.textContent = text.slice(0, split);
+    label.append(sheet, text.slice(split));
+    node.replaceChildren(label);
+}
 function draw(model) {
-    const moved = model.revision !== latest?.revision;
+    const previous = latest;
+    const moved = model.revision !== previous?.revision;
+    const formulaChanged = model.source !== previous?.source || model.formula.length !== previous?.formula.length ||
+        model.formula.some(([text, marked], i) => text !== previous.formula[i][0] || marked !== previous.formula[i][1]);
     latest = model;
     const rows = model.rows;
     while (body.rows.length > rows.length)
@@ -63,9 +111,9 @@ function draw(model) {
     let active = -1;
     rows.forEach((row, i) => {
         const tr = rowAt(i);
-        tr.classList.toggle('source', row.source);
-        tr.classList.toggle('group', row.group);
-        tr.classList.toggle('highlighted', row.marked);
+        tr.classList.toggle('source', !!row.source);
+        tr.classList.toggle('group', !!row.group);
+        tr.classList.toggle('highlighted', !!row.marked);
         tr.setAttribute('aria-level', String(row.level));
         tr.setAttribute('aria-selected', String(row.active));
         tr.setAttribute('aria-current', String(row.active));
@@ -77,26 +125,40 @@ function draw(model) {
         if (row.active)
             active = i;
         const first = tr.cells[0];
-        first.style.paddingLeft = (6 + Math.min(10, row.level - 1) * 13) + 'px';
+        first.style.setProperty('--indent', (6 + Math.min(10, row.level - 1) * 13) + 'px');
         first.firstChild.textContent = row.arrow;
         first.lastChild.textContent = row.cells[0];
         for (let j = 0; j < 4; j++) {
             const field = row.cells[cellOrder[j]];
-            if (j > 0)
-                tr.cells[j].textContent = field;
-            tr.cells[j].title = field;
+            const cell = tr.cells[j];
+            if (j > 0 && cell.textContent !== field) {
+                if (macToolbar && j === 2)
+                    writeLocation(cell, field);
+                else
+                    cell.textContent = field;
+            }
+            cell.title = field;
         }
     });
     element('scroll').dataset.direction = model.mode;
     element('scroll').dataset.tree = String(model.tree);
     const step = element('step');
-    step.textContent = macToolbar && !model.highlight && !model.step.startsWith('Grid selection')
-        ? model.source || model.step.replace(/^Exploring /, '') : model.step;
+    if (macToolbar && !model.highlight && !model.step.startsWith('Grid selection')) {
+        writeLocation(step, model.source || model.step.replace(/^Exploring /, ''));
+    }
+    else
+        step.textContent = model.step;
     step.title = model.step;
-    element('target-formula').textContent = model.target;
+    const target = element('target-formula');
+    if (model.target !== previous?.target || previousActive !== active) {
+        target.textContent = model.target;
+        target.scrollTop = 0;
+    }
     element('status').textContent = model.status;
     if (macToolbar) {
-        element('target-formula').title = model.target;
+        // Keep a short reference inline. Give longer ones their own full
+        // width line instead of competing with the footer for horizontal space.
+        target.classList.toggle('long', model.target.length > 12 || model.target.includes('\n'));
         element('status').title = model.status;
         if (model.target || innerWidth < 540) {
             const count = model.status.match(/^\d+ direct (?:precedent|dependent)(?: area)?s?(?= · )/);
@@ -106,15 +168,18 @@ function draw(model) {
     }
     element('tint').textContent = model.tint;
     element('tint').dataset.mode = model.tint === 'Cell color on' ? 'colored' : '';
+    // A tint/status notification can arrive while someone is reading a
+    // long formula. Replacing the text then would discard their scroll offset.
     const formula = element('formula');
-    formula.replaceChildren(...model.formula.map(([text, marked]) => {
-        if (!marked)
-            return document.createTextNode(text);
-        const mark = document.createElement('mark');
-        mark.textContent = text;
-        return mark;
-    }));
-    formula.querySelector('mark')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (formulaChanged) {
+        formula.replaceChildren(...model.formula.map(([text, marked]) => {
+            if (!marked)
+                return document.createTextNode(text);
+            const mark = document.createElement('mark');
+            mark.textContent = text;
+            return mark;
+        }));
+    }
     tree.checked = model.tree;
     tree.disabled = model.mode !== 'inputs';
     for (const id of ['inputs', 'dependents'])
@@ -128,23 +193,84 @@ function draw(model) {
     button('prev-page').hidden = button('next-page').hidden = !model.previous && !model.next;
     button('prev-page').disabled = !model.previous;
     button('next-page').disabled = !model.next;
-    if (active >= 0 && (moved || previousActive !== active || document.activeElement === document.body)) {
-        const selected = body.rows[active];
+    if (macToolbar && moved)
+        fitRows(element('scroll'));
+    if (formulaChanged || previousActive !== active)
+        revealFormula();
+    if (active >= 0 && (moved || previousActive !== active || !previous)) {
         if (!native || document.hasFocus())
-            selected.focus({ preventScroll: true });
-        const scroller = element('scroll');
-        const bar = scroller.querySelector('thead').getBoundingClientRect();
-        const rect = selected.getBoundingClientRect();
-        const bottom = scroller.getBoundingClientRect().bottom - 2;
-        const next = body.rows[active + 1];
-        const end = next && rows[active].expanded === 'true' ?
-            Math.min(next.getBoundingClientRect().bottom, rect.bottom + rect.height) : rect.bottom;
-        if (rect.top < bar.bottom)
-            scroller.scrollTop -= Math.ceil(bar.bottom - rect.top);
-        else if (end > bottom)
-            scroller.scrollTop += Math.ceil(end - bottom);
+            body.rows[active].focus({ preventScroll: true });
+        revealActive(active);
     }
     previousActive = active;
+    if (moved)
+        reportVisible();
+}
+function revealFormula() {
+    const formula = element('formula');
+    const start = formula.querySelector('mark')?.getClientRects()[0];
+    if (!start) {
+        formula.scrollTop = 0;
+        return;
+    }
+    const style = getComputedStyle(formula), line = parseFloat(style.lineHeight) || 1;
+    const offset = start.top - formula.getBoundingClientRect().top + formula.scrollTop - formula.clientTop - parseFloat(style.paddingTop);
+    formula.scrollTop = Math.round(offset / line) * line;
+}
+// Reserve a whole number of rows between the sticky header and the footer.
+// Preserve the first row when wrapping a formula changes the space available.
+function fitRows(scroll) {
+    const preferred = parseFloat(getComputedStyle(scroll).getPropertyValue('--row-height'));
+    const row = scroll.querySelector('tbody tr');
+    if (!preferred || !row)
+        return;
+    const heightAvailable = Math.min(scroll.clientHeight, scroll.getBoundingClientRect().height - 2 * scroll.clientTop);
+    const room = heightAvailable - scroll.querySelector('thead').getBoundingClientRect().height;
+    if (room < 19)
+        return;
+    const old = row.getBoundingClientRect().height;
+    const count = Math.max(1, Math.min(Math.floor(room / 19), Math.round(room / preferred)));
+    const height = Math.floor(room * 64 / count) / 64;
+    if (Math.abs(height - old) < .02)
+        return;
+    const top = old ? Math.round(scroll.scrollTop / old) : 0;
+    scroll.style.setProperty('--fit-row', height + 'px');
+    scroll.scrollTop = top * height;
+}
+function revealActive(index) {
+    const selected = body.rows[index];
+    if (!selected)
+        return;
+    const scroller = element('scroll');
+    const top = scroller.getBoundingClientRect().top + scroller.clientTop;
+    const head = scroller.querySelector('thead').getBoundingClientRect().height;
+    const rect = selected.getBoundingClientRect();
+    const bottom = top + scroller.clientHeight - 1;
+    const nextEnd = body.rows[index + 1]?.getBoundingClientRect().bottom;
+    const end = nextEnd && latest?.rows[index]?.expanded === 'true' && nextEnd - rect.top <= bottom - top - head
+        ? nextEnd : rect.bottom;
+    if (rect.top < top + head)
+        scroller.scrollTop -= Math.ceil(top + head - rect.top);
+    else if (end > bottom)
+        scroller.scrollTop += Math.ceil(end - bottom);
+}
+if (typeof ResizeObserver !== 'undefined') {
+    const sizing = new ResizeObserver(changes => {
+        if (!latest || closing)
+            return;
+        for (const { target } of changes) {
+            if (target.id === 'formula')
+                revealFormula();
+            else {
+                if (macToolbar)
+                    fitRows(element('scroll'));
+                revealActive(previousActive);
+                reportVisible();
+            }
+        }
+    });
+    sizing.observe(element('formula'));
+    sizing.observe(element('scroll'));
 }
 const more = button('more');
 const tools = (open) => more.setAttribute('aria-expanded', String(open));

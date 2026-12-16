@@ -39,14 +39,21 @@ final class TraceToolbar: NSObject, NSToolbarDelegate {
         bar.isVisible = true
     }
 
-    // Keep the standard toolbar items on their system glass. Fill only the
-    // title bar behind them from the window backdrop. WKWebView stays opaque
-    // and ends at the bottom of the system toolbar, even during a resize.
-    static func place(_ content:NSView, in window:NSWindow) {
+    static var canUseGlass: Bool {
         #if compiler(>=6.2)
-        guard #available(macOS 26.0, *),
-              !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
-              !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast else {
+        if #available(macOS 26.0, *) {
+            return !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency &&
+                   !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        }
+        #endif
+        return false
+    }
+
+    // Both windows use AppKit's title bar and toolbar controls. The single
+    // regular glass view ends where the opaque settings or workbook UI starts.
+    static func place(_ content:NSView, in window:NSWindow, allowGlass:Bool = true) {
+        #if compiler(>=6.2)
+        guard #available(macOS 26.0, *), allowGlass, canUseGlass else {
             window.contentView=content
             return
         }

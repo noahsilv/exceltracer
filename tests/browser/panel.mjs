@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { testLongFormula } from './long-formula.mjs';
+import {verifyVisuals,checkDisclosure,checkNumbers} from './visuals.mjs';
 import { once,EventEmitter } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { join,resolve } from 'node:path';
@@ -11,6 +13,7 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
   const resource=file=>pathToFileURL(join(resources,file));
   const publicText=file=>readFile(resource('public/'+file),'utf8');
   const {createPanelBridge}=await import(resource('scripts/mac-panel.mjs'));
+  const {launcherOverlay}=await import(resource('scripts/mac-direct.mjs'));
   const {createPaneServer}=await import(resource('scripts/pane-server.mjs'));
   const {default:issuer}=await import(resource('portable/certificate.cjs'));
   const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:345,height:625}});
@@ -92,12 +95,15 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
   });
   let tinted=0;
   const tintHistory=[];
-  const overlay={update:({areas})=>{
+  const overlay=launcherOverlay(event=>{
+    assert.equal(event.event,'tint');
+    const {areas,until}=JSON.parse(event.value);
+    assert.ok(until>Date.now());
     tinted=areas.length;
     tintHistory.push(tinted);
     notifications.emit('update');
-    return 200;
-  }};
+    overlay.input({token:event.token,value:tinted?'visible':'hidden'});
+  });
   const server=createPaneServer(issuer.createIdentity(),overlay,{strictLocal:true,panel:relay});
   server.listen(0,'localhost');
   await once(server,'listening');
@@ -135,23 +141,32 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
     for(const scheme of ['dark','light']) {
       await child.emulateMedia({colorScheme:scheme});
       await child.setViewportSize({width:480,height:160});
+      await child.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
       colors.push(await child.evaluate(()=>{
         const s=selector=>document.querySelector(selector).getBoundingClientRect();
         if (s('#rows tr:last-child').bottom>s('#scroll').bottom || s('footer').bottom>innerHeight ||
             s('#close').right>innerWidth || document.documentElement.scrollWidth>innerWidth)
-          throw Error('Mac window overflows at its minimum size');
-        return getComputedStyle(document.documentElement).backgroundColor;
+          throw Error('Mac window overflows at its minimum size '+JSON.stringify({
+            row:s('#rows tr:last-child').bottom,table:s('#scroll').bottom,footer:s('footer').bottom,
+            close:s('#close').right,width:document.documentElement.scrollWidth
+          }));
+        const root=getComputedStyle(document.documentElement);
+        return [root.backgroundColor,root.color];
       }));
     }
-    assert.notEqual(colors[0],colors[1]);
+    for (const i of [0,1]) assert.notEqual(colors[0][i],colors[1][i]);
     await child.setViewportSize({width:580,height:180});
     await child.locator('#rows tr').first().click();
     await child.keyboard.press('ArrowDown');
     await active('Cash Flow!B4');
+    await checkDisclosure(child,['true','false','false']);
+    await verifyVisuals(child,'panel','selection');
     await child.keyboard.press('ArrowRight');
     await child.waitForFunction(()=>document.querySelectorAll('#rows tr').length===5);
     await child.keyboard.press('ArrowDown');
     await active('Cash Flow!B2');
+    await checkDisclosure(child,['true','true',null,null,'false']);
+    await verifyVisuals(child,'panel','nested');
     await child.keyboard.press('ArrowUp');
     await active('Cash Flow!B4');
     relay.input({token,value:'{"action":"sidebar"}'});
@@ -165,6 +180,7 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
     });
     await opened();
     assert.equal(await child.locator('#dependents').getAttribute('aria-pressed'),'true');
+    await checkDisclosure(child,['true',null,null]);
     await child.keyboard.press('ArrowDown');
     await active('Cash Flow!B7');
     await observe(()=>tinted>0,'tinted cell');
@@ -315,9 +331,103 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
     assert.equal(nativeFocusRequests,0);
     assert.equal(messages.includes('focus'),false);
     assert.ok(messages.includes('grid-ready') && messages.includes('grid-busy'));
+
+    // Excel's ribbon can reveal the existing task pane without sending
+    // the visibility callback that follows an explicit Dock command.
+    // Simulate a hidden native panel, a stale WebKit visibility flag and a
+    // real pointer interaction in the now-visible Excel pane.
+    const openFromRibbon=async()=>{
+      await pane.evaluate(()=>{
+        manualSelection('Summary!B2');
+        localStorage.setItem('formulaTrace.explorerView','window');
+        return commands.TraceUsers();
+      });
+      await opened();
+      await observe(()=>tinted>0,'native trace visible before ribbon');
+      relay.input({token,value:'{"action":"pause-tint"}'});
+      await observe(()=>tinted===0,'native window paused before ribbon');
+      await pane.evaluate(()=>{
+        window.visible=true;
+        Object.defineProperty(document,'hidden',{configurable:true,value:true});
+      });
+    };
+    await openFromRibbon();
+    const fromRibbon=child;
+    await pane.locator('#inputs').click();
+    await pane.waitForFunction(()=>document.querySelector('#rows tr:last-child').textContent.includes('Debt!B4'));
+    await pane.waitForFunction(()=>localStorage.getItem('formulaTrace.explorerView')==='sidebar',undefined,{timeout:2500});
+    await pending;
+    if (!fromRibbon.isClosed()) await fromRibbon.waitForEvent('close',{timeout:2500});
+    assert.equal(child,undefined,'interacting in a re-exposed pane must detach the old panel');
+    await checkDisclosure(pane,['true','false','false']);
+    await pane.evaluate(()=>{delete document.hidden;});
+    await pane.keyboard.press('ArrowDown');
+    await pane.waitForFunction(()=>window.active==='Cash Flow!B4');
+    await pane.keyboard.press('Escape');
+    await pane.waitForFunction(()=>!window.visible && window.active==='Summary!B2');
+    await openFromRibbon();
+    const closeFromRibbon=child;
+    await pane.locator('#close').click();
+    await pane.waitForFunction(()=>!window.visible && window.active==='Summary!B2',undefined,{timeout:3000});
+    await pane.evaluate(()=>{delete document.hidden;localStorage.setItem('formulaTrace.explorerView','window');});
+    await pending;
+    if (!closeFromRibbon.isClosed()) await closeFromRibbon.waitForEvent('close',{timeout:2500});
+    assert.equal(child,undefined,'Close must dismiss both the stale panel and the visible pane');
+    await openFromRibbon();
+    const escFromRibbon=child;
+    await pane.locator('#rows tr').first().focus();
+    await pane.keyboard.press('Escape');
+    await pane.waitForFunction(()=>!window.visible && window.active==='Summary!B2',undefined,{timeout:3000});
+    if (!escFromRibbon.isClosed()) await escFromRibbon.waitForEvent('close',{timeout:2500});
+    await pane.evaluate(()=>{delete document.hidden;localStorage.setItem('formulaTrace.explorerView','window');});
+    assert.equal(child,undefined,'Escape as the first key in the revealed pane must close both views');
+    assert.equal(nativeFocusRequests,0);
+    console.log('Ribbon recovery passed without a visibility callback, including real arrows, Escape and Close.');
+    // A brand-new workbook can dispatch the shortcut before the shared
+    // runtime has loaded. Exercise that order with the window preference
+    // already saved, an unfocused hidden pane and a cold tint renderer.
+    for (const [command,expected] of [['TraceInputs','Debt!B4'],['TraceUsers','Debt!B7']]) {
+      const initialOpens=opens.length;
+      const gate=Promise.withResolvers();
+      await pane.route('**/build/pane.js',async route=>{await gate.promise;await route.continue();},{times:1});
+      await pane.route('https://appsforoffice.microsoft.com/**',route=>route.fulfill({
+        contentType:'text/javascript',body:host+`
+          window.visible=false;
+          window.hiddenFocus=0;
+          window.paneShows=0;
+          window.focus=()=>window.hiddenFocus++;
+          Object.defineProperty(document,'hasFocus',{value:()=>false});
+          Object.defineProperty(document,'hidden',{value:true});
+          HTMLElement.prototype.focus=function(){window.hiddenFocus++;};
+          Office.addin.showAsTaskpane=async()=>{window.paneShows++;hostVisibility(true);};
+        `
+      }),{times:1});
+      await pane.reload({waitUntil:'commit'});
+      try {
+        await pane.waitForFunction(cmd=>!!window.commands?.[cmd],command,{timeout:4500});
+        await pane.evaluate(cmd=>{window.firstAction=window.commands[cmd]();},command);
+      } finally { gate.resolve(); }
+      await pane.evaluate(()=>window.firstAction);
+      await opened();
+      await child.waitForFunction(location=>document.querySelector('#rows tr:last-child td:nth-child(3)')?.textContent===location,expected,{timeout:4500});
+      await observe(()=>tinted>0,'cold trace tinted');
+      assert.equal(opens.length-initialOpens,1,'a first command must create exactly one explorer');
+      assert.deepEqual(await pane.evaluate(()=>[hiddenFocus,paneShows]),[0,0],'a hidden pane must not take focus');
+      assert.equal(nativeFocusRequests,0);
+      const gone=child.waitForEvent('close',{timeout:4500});
+      await child.keyboard.press('Escape');
+      await gone;
+      await observe(()=>tinted===0,'cold trace tint removed');
+      await pane.waitForFunction(()=>!window.visible && window.active==='Summary!B2');
+    }
+    console.log('Cold workbook shortcuts opened once, with no hidden pane focus and no old tint on Escape.');
+    await checkNumbers(pane,async()=>{await opened();return child;},'panel');
+    await testLongFormula(pane,async()=>{await opened();return child;},'Mac panel',
+      action=>relay.input({token,value:JSON.stringify({action})}));
     assert.deepEqual(errors,[]);
     console.log('Mac panel passed 580 × 180 and 480 × 160 in light and dark, local messages, docking, keyboard, immediate and repeated grid Escape, grid focus retention, same-cell Escape, fast clicks, busy Excel, Control+Shift+Q, Enter, return shortcut, tint pause, cleanup and workbook switch.');
   } finally {
+    overlay.close();
     relay.close();
     await pending;
     await context.close();

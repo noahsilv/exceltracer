@@ -31,12 +31,69 @@ test('tree retains formula spans, nested IF argument roles and quoted punctuatio
   assert.equal(expression('=IF(B2,,3)').children[1].text,'(omitted)');
 });
 
+test('a long formula keeps every original reference span and no duplicate fallback rows',()=>{
+  const names=Array.from({length:1200},(_,i)=>'A'+(i+1));
+  const formula='='+names.join('+');
+  const trace={sheetId:'s',sheet:'Debt',address:'D2',value:'0',formula,total:1,
+    related:[{sheet:'Debt',sheetId:'s',address:'A1',label:'A1:A1200',value:'block'}]};
+  const list=new TraceOutline(trace,'inputs');
+  const refs=list.loaded(list.root).references;
+  assert.equal(refs.length,names.length);
+  assert.deepEqual(refs.map(({part})=>formula.slice(part.start,part.end)),names);
+  assert.equal(list.visible(true).length,names.length+2);
+  const cells=names.map(label=>({sheet:'Debt',sheetId:'s',address:label,label,value:label})).reverse();
+  const individual=new TraceOutline({...trace,related:cells,total:cells.length},'inputs');
+  assert.deepEqual(individual.loaded(individual.root).references.map(ref=>ref.value),names);
+});
+
+test('a reference inside 64 nested Excel functions retains its span',()=>{
+  const formula='='+'ABS('.repeat(64)+"'Cash Flow'!B4"+')'.repeat(64);
+  let part=expression(formula);
+  for (let depth=0;depth<64;depth++) part=part.children[0];
+  assert.equal(formula.slice(part.start,part.end),"'Cash Flow'!B4");
+});
+
+test('a long mixed expression preserves signs, quoted operators, exponents and precedence',()=>{
+  const formula=`=A1-B2+C3*D4-SUM(E5,F6)+1E-5-(-G7)+'North+South'!H8-I9+J10/-2`;
+  const chain=expression(formula);
+  assert.equal(chain.text,'Expression');
+  assert.deepEqual(chain.children.map(item=>item.role),[undefined,'-','+','-','+','-','+','-','+']);
+  assert.deepEqual(chain.children.map(item=>formula.slice(item.start,item.end)),
+    ['A1','B2','C3*D4','SUM(E5,F6)','1E-5','(-G7)',"'North+South'!H8",'I9','J10/-2']);
+  assert.equal(chain.children[2].text,'*');
+  assert.equal(chain.children.at(-1).text,'/');
+  assert.deepEqual(expression('=1.0E+15 + -2').children.map(item=>item.text),['1.0E+15','-']);
+});
+
 test('references inside a merged dependency area point to each actual cell',()=>{
   const t={sheetId:'s',sheet:'Debt',address:'D2',value:'100',formula:'=B2+B3',total:1,
     related:[{sheet:'Debt',sheetId:'s',address:'B2',label:'B2:B3',value:'block'}]};
   const root=traceTree(t,'inputs');
   assert.equal(root.children.length,1);
   assert.deepEqual(root.children[0].children.map(r=>r.ref.address),['B2','B3']);
+});
+
+test('disclosures are specific to the current trace, real children and formula tree mode',()=>{
+  const items=['B1','C1'];
+  const make=(address,formula)=>({address,sheet:'Home',sheetId:'s',formula,value:'5',
+    related:address==='A1'?items.map(label=>({label,address:label,sheet:'Home',sheetId:'s',value:'5'})):[]});
+  const trace=make('A1','=B1+C1');
+  const outline=new TraceOutline(trace,'inputs');
+  const [,b,c]=outline.visible(false).map(entry=>entry.row);
+  const flags=view=>view.visible(false).map(entry=>entry.expandable);
+  assert.deepEqual(flags(outline),[true,false,false]);
+  assert.equal(outline.disclosure(b,false),undefined);
+  outline.remember(b,false,false);
+  outline.remember(c,false,true);
+  assert.deepEqual(flags(outline),[true,false,true]);
+  assert.equal(outline.disclosure(b,true),undefined);
+  outline.attach(make('B1','=2+3'),b);
+  assert.equal(outline.disclosure(b,true),true);
+  assert.equal(outline.disclosure(b,false),false);
+  outline.attach(make('C1',''),c);
+  assert.deepEqual(flags(outline),[true,false,false]);
+  assert.deepEqual(flags(new TraceOutline(trace,'inputs')),[true,false,false]);
+  assert.deepEqual(flags(new TraceOutline(make('B1',''),'dependents')),[false]);
 });
 
 test('inline expansion keeps shared references independent and stops only circular paths',()=>{

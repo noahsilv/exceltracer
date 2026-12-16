@@ -7,9 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
-import { setTimeout as wait } from 'node:timers/promises';
 import issuer from '../portable/certificate.cjs';
-import { bridge, lazyOverlay, serveDirect } from '../scripts/mac-direct.mjs';
+import { bridge, launcherOverlay, serveDirect } from '../scripts/mac-direct.mjs';
 import { directFolder, inspectLeaf, macTrust, profile } from '../scripts/mac-identity.mjs';
 import { catalog } from '../scripts/mac-catalog.mjs';
 
@@ -258,19 +257,71 @@ test('trust arguments are user-only SSL, exact localhost, deletion by full finge
   assert.ok(!active);
 });
 
-test('idle tint helper exits after the grace period, then restarts on demand',async()=>{
-  let launches=0,closes=0;
-  const overlay = lazyOverlay(()=>{launches++;return {update(){return 200;},close(){closes++;}};},15);
-  overlay.update({});
-  overlay.update({});
-  assert.equal(launches,1);
-  await wait(40);
-  assert.equal(closes,1);
-  overlay.update({});
-  assert.equal(launches,2);
+test('cold tint uses the existing app and only acknowledges the matching frame',async()=>{
+  const sent=[], overlay=launcherOverlay(msg=>sent.push(msg));
+  const source='1'.repeat(32), other='2'.repeat(32);
+  const frame={token:source,claim:true,areas:[[120,240,72,21,1]]};
+  assert.equal(overlay.update({...frame,areas:[[0,0,1,1,7]]}),400);
+  const first=overlay.update(frame);
+  assert.equal(sent[0].event,'tint');
+  const payload=JSON.parse(sent[0].value);
+  assert.deepEqual(Object.keys(payload).sort(),['areas','until']);
+  assert.deepEqual(payload.areas,frame.areas);
+  assert.ok(payload.until>Date.now());
+  assert.notEqual(sent[0].token,source);
+  overlay.input({token:'wrong',value:'hidden'});
+  overlay.input({token:sent[0].token,value:'visible'});
+  assert.equal(await first,200);
+  const second=overlay.update({...frame,token:other});
+  assert.equal(overlay.update({...frame,claim:false,areas:[]}),409);
+  const clear=overlay.update({token:other,claim:false,areas:[]});
+  assert.equal(await second,202);
+  assert.deepEqual(JSON.parse(sent[2].value).areas,[]);
+  overlay.input({token:sent[1].token,value:'visible'});
+  overlay.input({token:sent[2].token,value:'hidden'});
+  assert.equal(await clear,200);
+  assert.equal(overlay.update({...frame,token:other,claim:false}),409);
   overlay.close();
-  await wait(30);
-  assert.equal(closes,2);
+  assert.equal(overlay.update(frame),501);
+});
+
+test('a slow launcher coalesces tints, expires stalled draws and releases pending requests',async()=>{
+  const sent=[],overlay=launcherOverlay(msg=>sent.push(msg),25);
+  const frame={token:'a'.repeat(32),claim:true,areas:[[50,30,75,15,0]]};
+  const first=overlay.update(frame), middle=overlay.update(frame), last=overlay.update(frame);
+  assert.equal(await middle,202);
+  assert.equal(sent.length,1);
+  overlay.input({token:sent[0].token,value:'hidden'});
+  assert.equal(await first,202);
+  assert.equal(sent.length,2);
+  assert.equal(await last,202);
+  const one=overlay.update(frame),two=overlay.update(frame);
+  overlay.close();
+  assert.deepEqual(await Promise.all([one,two]),[501,501]);
+});
+
+test('tint responses can never complete a vault request or a panel action',async()=>{
+  const input=new PassThrough(),output=new PassThrough(),host=new EventEmitter();
+  let launch,gotKey=false;
+  output.on('data',chunk=>{
+    const msg=JSON.parse(chunk.toString());
+    if (msg.event==='vault') {
+      input.write(JSON.stringify({event:'tint',token:'1',value:'visible',ok:true})+'\n');
+      input.write(JSON.stringify({ok:true,value:'test-only'})+'\n');
+    }
+    if (msg.event==='tint') {
+      input.write(JSON.stringify({event:'tint',token:msg.token,value:'visible'})+'\n');
+    }
+  });
+  await bridge({operation:'start',input,output,host,start:async({overlay,vault})=>{
+    assert.equal(await vault('get','a'.repeat(64)),'test-only');
+    gotKey=true;
+    launch=overlay;
+    return {status:'existing',close:()=>overlay.close()};
+  }});
+  assert.ok(gotKey);
+  assert.equal(await launch.update({token:'c'.repeat(32),claim:true,areas:[[30,20,100,15,1]]}),200);
+  input.end();
 });
 
 test('private command pipe closes the helper, even if stopped during enrollment',async()=>{

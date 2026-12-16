@@ -16,10 +16,18 @@ Set up once
 2. Leave Open at login selected if you want automatic startup. Click Set up
    for Excel. Approve “Formula Trace for Excel localhost” only if permitted.
    If requested, review Formula Trace in System Settings → General → Login
-   Items. Closing the window keeps the helper running in your menu bar.
+   Items. Closing the window keeps the helper running in the background.
 3. If Excel’s folder is protected, follow the Finder steps below. Save your
    work before restarting Excel. In Excel, choose Home → Add-ins → Formula
    Trace. Resolve any shortcut conflict by choosing the Formula Trace action.
+
+Menu bar icon
+
+Open Formula Trace from your home Applications folder. Under Settings,
+choose Menu bar icon. The default shows the icon while Excel is open.
+When Excel is in front hides it whenever you switch to another app.
+Always and Never are also available. Hiding the icon leaves your shortcuts
+ready. Reopen Formula Trace in Finder to change the setting or quit.
 
 Try the sample
 
@@ -32,10 +40,20 @@ The setting moves your current trace, keeping the selection and expanded
 rows. Both shortcuts remember the choice when local storage is available.
 The compact Mac window opens at the upper right of Excel. Drag its title
 bar to move it. Use the sidebar icon to switch views. The ellipsis menu
-contains Back, Highlight refs and Formula tree. The floating window uses
-your Mac’s appearance. On macOS 26 or later, move the title bar over a
-colored header to see Liquid Glass. The formula and values stay opaque.
-Your workbook and Excel theme stay unchanged.
+contains Back, Highlight refs and Formula tree. Both Mac views follow
+your Mac’s appearance. On macOS 26 and later, the floating trace and
+settings windows use native Liquid Glass along the title bar. Check
+connection is in the settings toolbar. Reduce Transparency and Increase
+Contrast use the standard appearance. Formula text and values stay opaque.
+Excel hosts the right pane as web content. The workbook theme stays intact.
+
+Long formulas wrap to fit. Scroll the formula, reference list and selected
+cell’s formula separately. Select a row to find its term in the formula.
+Use Formula tree to see repeated terms and individual arguments.
+An arrow appears only for a row with children in the current view.
+Visible links are checked as you scroll. Right can open a branch while
+Excel is still checking it.
+
 Click a worksheet cell to keep working in Excel. Press Escape to return
 to the original cell, or click the trace title bar for arrows and Enter.
 For a quick check, open on Summary!B2, click A5 and press Down. Excel
@@ -46,7 +64,7 @@ The right pane remains available if dialogs are blocked.
 
 When Excel cannot find the add-in
 
-Choose Formula Trace from the function symbol in the menu bar. Click Check
+Open Formula Trace in Finder or use its menu bar icon. Click Check
 connection. Click Copy manifest and open folder, then press Command+V
 in wef only if needed. If the folder is missing, use Copy folder path and
 press Shift+Command+G in Finder. Create wef inside Excel’s Documents folder
@@ -72,8 +90,8 @@ save these values or send them to an external host. Right pane mode
 does not need this local transfer.
 
 On an upgrade, macOS may see a different app signature and ask separately
-for key access and approval of the changed application. If the menu bar
-shows a warning, open Formula Trace and choose Authorize saved key. Only
+for key access and approval of the changed application. If the helper
+needs attention, open Formula Trace and choose Authorize saved key. Only
 if you trust this build, choose Always Allow for “Formula Trace for Excel
 localhost key” to let this build reuse just that item. Allow works once.
 Renew certificate is for an expired or missing key or certificate. Renewal
@@ -81,7 +99,7 @@ requires new approval. Never grant broad trust or change security policies.
 
 Remove
 
-Open Formula Trace from the menu bar and choose Remove setup. Check for any
+Open Formula Trace in Finder and choose Remove setup. Check for any
 warnings. This removes the managed login item, key, certificate and unchanged
 manifest created by setup. Remove a Finder copy yourself if needed. Confirm
 its add-in ID is 030c881e-c1db-4256-b653-21a708cec84d before removing it.

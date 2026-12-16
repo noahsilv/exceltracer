@@ -116,13 +116,21 @@ final class LocalHelper {
     // UI messages travel only after the initial vault exchange has ended.
     // Each reply is a small, fixed action. No worksheet data returns here.
     func panelAction(_ token:String, _ value:String) {
+        reply("panel",token,value)
+    }
+
+    func tintResult(_ token:String,visible:Bool) {
+        reply("tint",token,visible ? "visible" : "hidden")
+    }
+
+    private func reply(_ event:String,_ token:String,_ value:String) {
         guard value.utf8.count<=300,
-              let message = try? JSONSerialization.data(withJSONObject:["event":"panel","token":token,"value":value]) else { return }
+              let message = try? JSONSerialization.data(withJSONObject:["event":event,"token":token,"value":value]) else { return }
         try? input.fileHandleForWriting.write(contentsOf:message+Data([10]))
     }
 
     // Called off the main thread. stdout is a private JSON pipe with no logging.
-    // Closing stdin stops both the server and its on-demand tint process.
+    // Closing stdin stops the server. Its owner then clears the tint.
     func run(_ received: (HelperMessage) -> Void) -> Bool {
         guard let resources = Bundle.main.resourceURL,
               ["diagnose","setup","start","authorize","renew","remove","preflight"].contains(mode) else { return false }
@@ -152,7 +160,7 @@ final class LocalHelper {
                         guard !ready else { stop(); return false }
                         try input.fileHandleForWriting.write(contentsOf:vault.answer(event))
                     } else {
-                        if event.event == "panel" && !ready { continue }
+                        if (event.event == "panel" || event.event == "tint") && !ready { continue }
                         if event.event == "ready" { ready = true }
                         received(event)
                     }

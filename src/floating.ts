@@ -11,7 +11,7 @@ export interface WindowModel {
   backDisabled:boolean; highlightDisabled:boolean; page:number; previous:boolean; next:boolean;
   revision:number;
 }
-export interface WindowAction {action:string; probe?:number; index?:number; revision?:number; repeat?:boolean}
+export interface WindowAction {action:string; probe?:number; index?:number; last?:number; revision?:number; repeat?:boolean}
 const savedKey='formulaTrace.explorerView';
 const origin=location.origin;
 export function windowSize(width:number,height:number) {

@@ -2,7 +2,7 @@ import https from 'node:https';
 import { readFile } from 'node:fs/promises';
 
 const files = new Map([
-  ['index.html','text/html'], ['window.html','text/html'], ['window.css','text/css'], ['help.html','text/html'], ['shortcuts.json','application/json'], ['pane.css','text/css'],
+  ['index.html','text/html'], ['window.html','text/html'], ['window.css','text/css'], ['help.html','text/html'], ['shortcuts.json','application/json'], ['pane.css','text/css'], ['mac-pane.css','text/css'],
   ...['excel','navigation','pane','expression','map','rows','tint','floating','dialog','mac-panel'].map(name => ['build/' + name + '.js','application/javascript']),
   ...[16,32,80].map(size => ['icon-' + size + '.png','image/png'])
 ]);

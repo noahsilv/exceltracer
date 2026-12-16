@@ -4,6 +4,107 @@ The synthetic workbook was tested in Microsoft Excel for Mac 16.115.3. After cho
 
 ## Evidence and release checks
 
+### 0.3.7 Native Liquid Glass and signed installer
+
+The floating explorer and Settings use native AppKit glass in the title bar on macOS 26 and later. The Mac tests exercised the toolbar, all four visibility choices, both appearances, solid content backgrounds and the standard fallback. Both executable slices import `NSGlassEffectView`, `NSToolbar` and `NSPopUpButton`. Excel’s web sidebar uses the host’s web view.
+
+All 67 unit tests passed. WebKit and Chromium each passed 48 layout checks with no horizontal overflow, clipped values or overlapping controls. Tests covered 8,192-character formulas, 198 references, independent scrolling, row expansion, value alignment, cross-sheet navigation, Escape, focus and temporary shading. Browser tests use a simulated Office host.
+
+Apple accepted the signed package. Its stapled ticket validated, and Gatekeeper accepted the installer and the extracted app as Notarized Developer ID. The distribution exposes only `CurrentUserHomeDirectory`, with one app and no install scripts. The signed package passed the native and WebKit checks. The installed app matched the signed payload and the original localhost certificate stayed unchanged. After approval of the existing key, **Check connection**, all 17 served asset comparisons and silent startup preflight passed. **Open at login** and the selected icon preference survived the upgrade.
+
+Apple’s submission log matched the installer’s SHA-256 before stapling and reported zero issues. The public checksum below covers the stapled package. The npm audit found no known vulnerabilities. The native launcher and its bundled Node runtime carry the same Developer ID team and hardened runtime. Only Node has the JIT entitlement.
+
+The live Excel focus check ended when the active workbook changed. The automated shortcut results above do not establish a fresh physical keyboard test in 0.3.7.
+
+| 0.3.7 artifact | SHA-256 |
+| --- | --- |
+| [Signed and notarized installer](https://github.com/noahsilv/exceltracer/releases/download/v0.3.7/Formula-Trace-0.3.7.pkg) | `d28d82dec828cca8c4d80a3909c84118289968f448d083bcba65214fec37da6e` |
+| Local unsigned test package | `3a5aca8b1702d2c29fd9b7764939a20cb986b26ff2c962ab3f693fc5725567c9` |
+| Local development ZIP | `57c03ca433aeecf0064d0c818a52bcbe4808cf9d04346e46f53417360fa5999b` |
+
+### 0.3.6 Mac menu bar icon
+
+The per-user installer upgraded 0.3.5 with Excel left running. The installed app matched the extracted package. The settings picker showed all four options and defaulted to **While Excel is open**. **Open at login** remained enabled. After macOS approved the existing saved key, **Check connection** and the silent startup check both passed. The certificate stayed unchanged. One helper served the two loopback addresses and all 17 checked HTTPS assets matched the installed files. The last-Excel-quit check used simulated notifications to avoid closing workbooks.
+
+The Mac settings window has a **Menu bar icon** picker next to the login settings and a separate **Quit Formula Trace** button. The status menu still has its original two commands. Opening Formula Trace again in Finder brings back the settings window when the icon is hidden. This setting affects only the icon.
+
+The native test uses a real AppKit picker, a disposable preference domain and simulated workspace notifications. It checks a launch without Excel, a launch with Excel open, switching apps, multiple Excel instances, quitting the last instance, wake, session resume and restoring the saved preference. Repeated foreground changes in **While Excel is open** trigger no additional running-app checks. **When Excel is in front** follows focus. **Always** and **Never** ignore focus changes. The test leaves the user's login items and Excel sessions alone.
+
+Three consecutive native runs passed. The offscreen WebKit test uses a separate notification center to keep live app switches from reaching its synthetic workbook. The settings view was checked in light and dark at 576 × 575 points. Setting `TRACE_VISUAL_DIR` to an existing output folder during `npm run test:pkg` also captures the offscreen settings window with synthetic labels in both appearances.
+
+All 67 unit tests passed. The extracted package passed the isolated setup, HTTPS, restart and removal checks. WebKit and Chromium each passed 48 measured layouts with no clipped values, overlapping controls or horizontal overflow. The browser tests use simulated Excel data. The ZIP contains the same package, its checksum and the updated instructions.
+
+| Locally verified 0.3.6 candidate | SHA-256 |
+| --- | --- |
+| `Formula-Trace-0.3.6-macos-universal-unsigned.pkg` | `62f134f3c106971aafa5bf273fcf1f2f03b8b6b21902dca7a2d106be90c09084` |
+| `Formula-Trace-0.3.6-mac-share.zip` | `9e414c87499da9d47a2ee998c4a3a2293cfcb24970f6d6282230ba0a54d13d78` |
+
+### 0.3.5 Mac results
+
+The per-user installer upgraded 0.3.4 without restarting Excel. The installed executable and pane files matched the extracted package. The existing certificate was unchanged. After approval of its saved key, the app passed Check connection and the silent startup test. A single helper served both loopback addresses. The 17 tested HTTPS assets matched the installed copies, and the native Mac stylesheet matched the installer.
+
+In a fresh copy of the sample, Control+Shift+Q was the first shortcut. The floating window showed Cash Flow!B7 (0.50x) and Debt!B7 (Pass) without arrows. **Explore Formula** on Excel’s ribbon opened the right pane. Switching to Precedents brought back expansion arrows beside 150 and 100. **Keyboard shortcuts** showed Formula Trace 0.3.5. The Map button cleared Excel’s information icon and the values lined up with the right edge of the Value heading.
+
+Right on Cash Flow!B4 opened B2 (200) and B3 (50) without arrows. Right on 50 kept the selection and reported no direct precedents. Up selected 200. Escape dismissed the pane and returned to Summary!B2. Control+Q reopened the pane with both B4 arrows. On a second switch from the floating window to the ribbon, Close worked as the very first click. After switching back to Floating window, Down, Right, Down reached Cash Flow!B2. Escape returned to Summary!B2 and dismissed the trace.
+
+These checks used desktop Excel and automated keys. The physical grid-focus test is recorded under 0.3.3. The full-length formula was checked in desktop Excel with 0.3.4 and in the packaged WebKit views with 0.3.5.
+
+The simulated host reproduces a missing visibility callback and a stale hidden flag. The test failed on 0.3.4. It also exercises the explicit docking menu, the first interaction in the reopened pane and a shortcut sent to a fresh hidden runtime. The last case must open only one floating window and never focus the hidden pane.
+
+All 67 unit tests passed on the Mac. Both WebKit from the unpacked installer and Chromium from the project passed the ribbon regression, Escape, Close and long-formula checks. Each run produced 63 synthetic screenshots and measured 48 layouts. Value edges and text baselines matched. The largest measured shift of a disclosure arrow was under 0.01 CSS pixels. There were no clipped test values, cut controls, information-button overlaps or horizontal overflows. In the narrowest view a long address retains its cell suffix.
+
+The packaged Mac app passed isolated setup, loopback HTTPS, restart and removal. Native checks covered the title bar, nonactivating cell shading and an embedded WebView with 8,192 characters. The sharing ZIP contained the verified package, checksum and setup instructions.
+
+| Locally verified 0.3.5 candidate | SHA-256 |
+| --- | --- |
+| `Formula-Trace-0.3.5-macos-universal-unsigned.pkg` | `08072ee96d9fe14bd7eaf84de95bdef0c474c77e4a4760985784ebd532c4b5cc` |
+| `Formula-Trace-0.3.5-mac-share.zip` | `3ce7562fdae8d203134da75bd5aaf0a347bbf24372e9500c6658cb90f63c291f` |
+
+### 0.3.4 Mac results
+
+On the Mac, installation matched the package. The existing certificate stayed unchanged, the silent key reuse check passed, and the 17 served files and local Mac stylesheet matched. Real Excel displayed version 0.3.4. The floating view showed 150 and 100 with arrows. Expanding 150 displayed 200 and 50 with no arrows. Right on 50 preserved its selection. Control+Shift+Q displayed 0.50x and Pass without arrows. Escape restored Summary!B2.
+
+Choosing Right pane in the Mac window also passed switching direction, expanding, closing and reopening. Opening the pane separately from the ribbon while a floating trace already existed left it without two valid arrows and with an unresponsive Close button. In a short pane Excel’s own information button covered Map. These observations prompted the 0.3.5 checks.
+
+In real Excel the 8,192-character sample opened in the sidebar with 198 inputs grouped into A1:A198. Expanding the group and paging forward selected A99. Scrolling the list to its end kept A99 selected. Selecting A198 revealed the highlighted final argument in the source formula and a separate formula for A198. Up and Down moved between A197 and A198. Escape closed the sidebar and returned to Summary!B2 (19,701). The original pink fills and bold text were intact. The disposable workbook’s file checksum was unchanged after closing without saving.
+
+The list shows disclosure arrows for actual children in the current view. For ordinary references the app asks Excel for the number of direct links. Formula tree also reads the current cell’s formula to identify expression components. Constants without links, pending checks and circular returns have no disclosure control. A cell such as `=1/8` has no precedents, yet the expression view can expand the division. A failed count leaves the arrow hidden and Right can retry.
+
+All 67 unit tests passed on the Mac. WebKit and Chromium each rendered 63 synthetic views covering the sidebar, floating Mac window and Office dialog. Across 48 measured layouts in each engine, the right edges of the values and header matched, as did the vertical centers of the reference and value text. The counts of clipped test values, cut controls and horizontal overflows were all zero. Test values included percentages, parenthesized negatives, thousands separators and accounting spaces. These measurements cover the tested text, fonts and sizes.
+
+With a simulated slow count held open, Down reached Cash Flow!B4 and Escape restored Summary!B2 before the result was released. A 103-cell group checked the visible rows, reused previously checked cells on return and checked B99 when its page appeared. The simulated Mac window paused discovery while hidden, resumed at the current rows and kept the selected worksheet cell. The extracted package passed the WebKit suite, isolated setup and removal, the native AppKit window checks and the comparison of the ZIP against its package. The native test uses the real embedded WebView with synthetic data.
+
+| Locally verified 0.3.4 candidate | SHA-256 |
+| --- | --- |
+| `Formula-Trace-0.3.4-macos-universal-unsigned.pkg` | `0f20eb9c7bb37d703abe838d438219d5328ed8a3ac73af54ae540c09bfbf297e` |
+| `Formula-Trace-0.3.4-mac-share.zip` | `b9b5c807a221e90d056e1f576acc243ee75de41f90158386f1d46a73a7546c9a` |
+
+Run `TRACE_VISUAL_DIR=.trace-checks/visuals npm run test:browser` to save synthetic add-in images and numeric layout measurements. This captures only the headless renderer. Use `python3 tests/make-long-fixture.py` to create a disposable copy of the repository sample in `.trace-checks`. Its Summary!B2 contains 8,192 characters with 198 references on a 31-character worksheet name. The source, first and final input have the original pink, bold example style. The sum is 19,701. Confirm the final input shows its own formula, Escape returns to B2 and the styles remain in place.
+
+### 0.3.3 Mac focus and long formulas
+
+The 0.3.2 first-launch failure reproduced on disposable copies of the repository sample. The trace became active, the separate shading application became frontmost, and the explorer disappeared. The explorer returned after the shading app’s five-second idle timeout. The new packaged path sends short-lived geometry to the existing app instead. A second test held the shared runtime module until an Office shortcut was already queued. The hidden pane issued two focus calls before the fix and none afterward.
+
+- Run `npm test` for command isolation, expired and superseded tint requests, large formula spans, reference grouping, navigation and cleanup.
+- Run `npm run test:browser` for real WebKit keyboard and layout checks with a simulated Office host. The 8,192-character case covers 198 links on a sheet with a 31-character name, a long formula on the final cell, a second page, separate scrolling, resizing, Up, Home and Escape in all three renderers. The tests fail if a trace accesses the simulated cell formatting or conditional formats.
+- On macOS, run `npm run package:mac` and `npm run test:pkg -- --browser`. The extracted app must contain no separate TraceOverlay executable. The native tests check the passive panel flags and exercise the embedded WebKit view without an Excel workbook.
+- Follow [Mac release acceptance](MAC-DIRECT.md#release-acceptance-on-a-permitted-test-mac) for the first real shortcut in two fresh copies, including a break longer than the previous idle timeout. A browser test alone cannot verify macOS focus.
+
+On macOS 27.2 all 64 unit tests passed, including the Swift type check. Both the source and extracted package passed the WebKit suite. The embedded AppKit panel passed its long-formula rendering, key handling and upper-right placement checks. The title bar retained regular Liquid Glass at minimum, default and enlarged sizes. The nonactivating tint panels rejected key and main window status. An isolated two-second idle sample used 0.05% of one core and 81.9 MiB of resident memory at both ends. This sample measures the test helper only.
+
+The same source passed both WebKit and Chromium off the Mac. The 1,200-term sum retained all 1,200 source spans. A comparison of 600 generated range and worksheet combinations found no change in the links matched by the faster reference lookup. Across 4,000 simulated tint sessions the local bridge left no active timers.
+
+| Locally verified 0.3.3 candidate | SHA-256 |
+| --- | --- |
+| `Formula-Trace-0.3.3-macos-universal-unsigned.pkg` | `5fc62be4c91d04672610211588f311d7bf495964c6bbd5a4574e3c014c6f20e2` |
+| `Formula-Trace-0.3.3-mac-share.zip` | `8714ef3a1304af086a88aedc34280b8ab5f4d81802699ca2c8ff2633b48d1f71` |
+
+The current-user installation was upgraded from 0.3.2. The executable matched the extracted package. Seven files served to Excel matched the installed and packaged copies, and the silent startup check could reuse the saved localhost identity after approval. One process listened only on the two loopback addresses.
+
+In desktop Excel on Mac, the sidebar showed the two expected precedents. Switching to Floating window persisted across fresh sample copies. The first Control+Q in a fresh copy held the panel open for 30 seconds until Escape. Down, Down and Up selected Cash Flow!B4 (150), Debt!B4 (100) and Cash Flow!B4. Escape closed the trace and restored Summary!B2. The first Control+Shift+Q in another fresh copy kept both dependents visible for nearly eight seconds until Escape. Cash Flow!B7 showed 0.50x and Debt!B7 showed Pass. The physical keyboard check confirmed that clicking A5 and pressing Down reached A6, then Escape restored B2. A programmatic key directed to background Excel cannot establish this result, because macOS can leave focus on the trace.
+
+The 0.3.2 installer checks and live Excel results below describe that earlier release.
+
 ### 0.3.2 Mac title bar
 
 The earlier Mac toolbar used automatic material behind individual controls on a solid title bar. The 0.3.2 build uses a regular AppKit `NSGlassEffectView` across the full title bar on macOS 26 or later, retaining a solid content surface and the standard toolbar fallback. An isolated panel on macOS 27.2 showed a blurred colored synthetic header through the new material in both appearances. A standard title bar stayed gray over the same colors.

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { inspect, loadReferenceValues, selectReference, sheetHighlight, stillSelected } from '../public/build/excel.js';
+import { inspect, loadReferenceValues, selectReference, sheetHighlight, stillSelected, hasTraceChildren } from '../public/build/excel.js';
 import { Navigator } from '../public/build/navigation.js';
 
 function mockExcel() {
@@ -33,7 +33,7 @@ function mockExcel() {
   }
   function related(items) {
     if (!items) nextError = Object.assign(Error('No links'), {code:'ItemNotFound'});
-    return {ranges:{items:items || [], load() {}}};
+    return {ranges:{items:items || [], load() {}, getCount:()=>({value:items?.length || 0})}};
   }
   active = cell('Summary', 'B2', '1.50x', "='Cash Flow'!B4/Debt!B4");
   const cash = cell('Cash Flow','B4',150,'=B2-B3');
@@ -49,6 +49,24 @@ function mockExcel() {
   })};
   return {cell, inputs, dependents, sheets, active:() => active, selected:()=>selection};
 }
+
+test('disclosure checks count actual links without selecting cells or fetching their descendants',async()=>{
+  const mock=mockExcel();
+  const active=mock.active();
+  mock.cell('Debt','Z1',5,'=2+3');
+  const ref=address=>({sheetId:'Debt',address});
+  assert.equal(await hasTraceChildren('inputs',ref('B2'),false),false);
+  assert.equal(await hasTraceChildren('dependents',ref('B2'),false),true);
+  assert.equal(await hasTraceChildren('inputs',ref('B4'),false),true);
+  assert.equal(await hasTraceChildren('dependents',ref('B4'),false),false);
+  assert.equal(await hasTraceChildren('inputs',ref('Z1'),false),false);
+  assert.equal(await hasTraceChildren('inputs',ref('Z1'),true),true);
+  assert.equal(await hasTraceChildren('inputs',ref('B3'),true),false);
+  assert.equal(await hasTraceChildren('inputs',ref('Z2'),true),undefined);
+  mock.dependents.set('Debt!B4',[]);
+  assert.equal(await hasTraceChildren('dependents',ref('B4'),false),false);
+  assert.equal(mock.active(),active);
+});
 
 test('walk Summary → Debt → interest, then restore both cells and the original mode',async () => {
   const mock = mockExcel();

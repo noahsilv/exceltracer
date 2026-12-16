@@ -6,6 +6,6 @@ Finish setup once
 
 3. Save your work before restarting Excel. Choose Home → Add-ins → Formula Trace. Press Control+Q for precedents or Control+Shift+Q for dependents.
 
-Under Open traces in, choose Right pane or Floating window. If an update needs key access, open the app from the menu bar and use Authorize saved key for the Formula Trace localhost key only.
+Under Open traces in, choose Right pane or Floating window. If an update needs key access, reopen Formula Trace from Finder and use Authorize saved key for the Formula Trace localhost key only.
 
-Closing the setup window leaves the helper available in the menu bar. Use Remove setup before moving the app to the Trash.
+The icon appears while Excel is open. Change this under Settings → Menu bar icon in Formula Trace. Hiding the icon keeps the helper ready. To quit or remove setup, reopen Formula Trace in Finder.

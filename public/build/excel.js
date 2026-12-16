@@ -38,6 +38,32 @@ export async function stillSelected(ref) {
 function isMissingRelationship(error) {
     return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ItemNotFound';
 }
+// A formula, a nonempty value or a reference is not evidence of a direct
+// relationship. Ask Excel for a count, never the values of the next level.
+// Excel throws ItemNotFound at sync for an empty link set, so each count
+// needs its own request. The pane schedules only rows in view, one at a time.
+export async function hasTraceChildren(mode, ref, components) {
+    try {
+        return await Excel.run(async (ctx) => {
+            const cell = ctx.workbook.worksheets.getItem(ref.sheetId).getRange(ref.address);
+            if (components && mode === 'inputs') {
+                cell.load('formulas');
+                await ctx.sync();
+                const formula = cell.formulas[0][0];
+                if (typeof formula === 'string' && formula.startsWith('='))
+                    return true;
+            }
+            const links = mode === 'inputs' ? cell.getDirectPrecedents() : cell.getDirectDependents();
+            const count = links.ranges.getCount();
+            await ctx.sync();
+            return count.value > 0;
+        });
+    }
+    catch (error) {
+        // A busy or protected workbook is inconclusive. Right can still retry.
+        return isMissingRelationship(error) ? false : undefined;
+    }
+}
 export async function inspect(mode, target, selectTarget = true) {
     return Excel.run(async (context) => {
         const workbook = context.workbook;

@@ -13,13 +13,13 @@ const root=join(contents,'Resources');
 assert.equal(await realpath(process.execPath),join(contents,'Helpers/node'));
 assert.equal(process.version,'v24.24.0');
 const files=[
-  'index.html','window.html','window.css','help.html','pane.css','shortcuts.json','icon-16.png','icon-32.png','icon-80.png',
+  'index.html','window.html','window.css','help.html','pane.css','mac-pane.css','shortcuts.json','icon-16.png','icon-32.png','icon-80.png',
   ...['excel','expression','map','navigation','pane','rows','tint','dialog','floating','mac-panel'].map(name=>'build/'+name+'.js')
 ];
 const copied=['manifest.xml','public/mac-window.css','portable/certificate.cjs','portable/forge-LICENSE.txt',
   'examples/Debt-Model-Mac.xlsx','scripts/mac-direct.mjs','scripts/mac-identity.mjs','scripts/mac-catalog.mjs','scripts/mac-overlay.mjs','scripts/mac-panel.mjs',
   'scripts/pane-server.mjs',...files.map(file=>'public/'+file)];
-const expected=new Set(['Helpers/node','Helpers/TraceOverlay','MacOS/FormulaTrace','Info.plist',
+const expected=new Set(['Helpers/node','MacOS/FormulaTrace','Info.plist',
   '_CodeSignature/CodeResources','Resources/licenses/Node.rtf','Resources/FormulaTrace.icns',
   ...copied.map(path=>'Resources/'+path)]);
 for (const file of await readdir(contents,{recursive:true})) {
@@ -91,11 +91,8 @@ try {
   });
   assert.match(check,/passed isolated setup, HTTPS, restart and removal/);
   console.log(check.trim());
-  const output=execFileSync(join(contents,'Helpers/TraceOverlay'),[],{
-    input:'{"areas":[],"until":0}\n',encoding:'utf8',timeout:12000
-  });
-  assert.equal(output.trim(),'0');
-  console.log('Verified the complete asset list, private runtime, native overlay, manifest and shutdown.');
+  assert.deepEqual(await readdir(join(contents,'Helpers')),['node'],'No separate AppKit process can take focus');
+  console.log('Verified the asset list, private runtime, in-app shading, manifest and shutdown.');
 } finally {
   session?.close();
   await rm(home,{recursive:true,force:true});

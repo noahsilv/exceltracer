@@ -1,5 +1,5 @@
 import { TraceWindow, type WindowAction } from './floating.js';
-import { canSelectAreas, inspect, loadReferenceValues, selectReference, sheetHighlight, stillSelected,
+import { canSelectAreas, hasTraceChildren, inspect, loadReferenceValues, selectReference, sheetHighlight, stillSelected,
   type Mode, type CellRef, type Highlight } from './excel.js';
 import { Navigator } from './navigation.js';
 import { CellTint } from './tint.js';
@@ -48,6 +48,29 @@ const traceWindow = new TraceWindow(windowCommand,()=>{
 });
 function floating() { return movingView || traceWindow.active; }
 
+// On Mac the ribbon can bring back the same task pane while Office still
+// reports it as hidden. A real interaction inside this pane proves where
+// the user is working. Retire the old window without reopening the pane or
+// calling focus(), either of which can swallow the user's first click.
+function useVisiblePane(event:Event) {
+  if (!event.isTrusted || closing || movingView || !(event.target instanceof Element) ||
+      !event.target.closest('#trace-pane')) return;
+  if (event instanceof KeyboardEvent && (event.ctrlKey || event.altKey || event.metaKey)) return;
+  if (!traceWindow.active && !sidebarHidden && paneShown) return;
+  if (traceWindow.active) {
+    resetDisclosures();
+    traceWindow.close();
+    traceWindow.remember(false);
+    focusTicket++;
+  }
+  sidebarHidden=false;
+  paneShown=true;
+  if (!openedAt) return;
+  fitRows(byId('scroll'));
+  paneDisclosures();
+  tintSelection();
+}
+
 function syncWindow() {
   if (!traceWindow.ready || closing || !openedAt || movingView) return;
   const text=(id:string)=>byId(id).textContent || '';
@@ -72,6 +95,7 @@ function syncWindow() {
   if (!sent) void queue(()=>showSidebar(true));
 }
 async function showSidebar(failed=false) {
+  resetDisclosures();
   movingView=true;
   focusTicket++;
   try {
@@ -84,10 +108,12 @@ async function showSidebar(failed=false) {
   } finally { movingView=false; }
   const active=byId('rows').querySelector<HTMLTableRowElement>('tr[aria-current=true]');
   if (active) focusRow(active);
+  paneDisclosures();
   tintSelection();
 }
 async function showWindow() {
   if (closing || !openedAt || traceWindow.active) return;
+  resetDisclosures();
   movingView=true;
   focusTicket++;
   let ok=false;
@@ -111,14 +137,33 @@ async function showWindow() {
 function windowCommand(item:WindowAction) {
   if (closing || !openedAt || !traceWindow.ready) return;
   const {action,index}=item;
+  if (action==='viewport') {
+    const {last}=item;
+    if (index!==undefined && last!==undefined && Number.isInteger(index) && Number.isInteger(last) &&
+        index>=0 && last>=index && last<pageSize && item.revision===revision) {
+      panelRows={first:index,last,revision};
+      discover(index,last);
+    }
+    return;
+  }
   if (action==='check-selection' && traceWindow.native) { checkFloatingSelection(item.probe);return; }
   if (action==='shortcut-unavailable' && traceWindow.native) {
     byId('status').textContent='Escape shortcut unavailable. In the worksheet, press Control+Option+B to return.';
     syncWindow();
     return;
   }
-  if (action==='pause-tint' && traceWindow.native) { tint?.clear();return; }
-  if (action==='resume-tint' && traceWindow.native) { tintSelection();return; }
+  if (action==='pause-tint' && traceWindow.native) {
+    panelHidden=true;
+    stopDisclosures();
+    tint?.clear();
+    return;
+  }
+  if (action==='resume-tint' && traceWindow.native) {
+    panelHidden=false;
+    resumeDisclosures();
+    tintSelection();
+    return;
+  }
   if (action==='inactive' && traceWindow.native) {
     // The active Excel window changed. Never reactivate the old workbook.
     closing=true;
@@ -150,6 +195,7 @@ function windowCommand(item:WindowAction) {
   void queue(async()=>{
     if (closing || !traceWindow.active || item.revision!==revision) return;
     if (action==='toggle') {
+      if (!flat[pageStart+index]?.expandable) return;
       if (row!==selected || highlighted) await preview(row);
       await toggle(row);
     } else if (action==='drill') {
@@ -160,12 +206,32 @@ function windowCommand(item:WindowAction) {
 }
 
 function focusRow(row: HTMLTableRowElement,revealChildren=false) {
-  if (closing || floating()) return;
+  if (closing || floating() || (document.hidden && !paneShown)) return;
   if (!document.hasFocus()) {
     if (document.activeElement===row) row.blur();
     window.focus();
   }
   row.focus({preventScroll:true});
+  revealRow(row,revealChildren);
+}
+// Reserve a whole number of rows between the sticky header and the footer.
+// Preserve the first row when wrapping a formula changes the space available.
+function fitRows(scroll:HTMLElement) {
+  const preferred=parseFloat(getComputedStyle(scroll).getPropertyValue('--row-height'));
+  const row=scroll.querySelector('tbody tr');
+  if (!preferred || !row) return;
+  const heightAvailable=Math.min(scroll.clientHeight,scroll.getBoundingClientRect().height-2*scroll.clientTop);
+  const room=heightAvailable-scroll.querySelector('thead')!.getBoundingClientRect().height;
+  if (room<19) return;
+  const old=row.getBoundingClientRect().height;
+  const count=Math.max(1,Math.min(Math.floor(room/19),Math.round(room/preferred)));
+  const height=Math.floor(room*64/count)/64;
+  if (Math.abs(height-old)<.02) return;
+  const top=old ? Math.round(scroll.scrollTop/old) : 0;
+  scroll.style.setProperty('--fit-row',height+'px');
+  scroll.scrollTop=top*height;
+}
+function revealRow(row:HTMLTableRowElement,revealChildren=false) {
   // Keep the formula visible on short panes. Scroll only the results table.
   const scroll = byId('scroll');
   const bounds = scroll.getBoundingClientRect();
@@ -217,16 +283,140 @@ function drawFormula() {
     from=part.end;
   }
   node.append(formula ? formula.slice(from) : branch?.trace.value || '');
-  const mark=node.querySelector('mark');
-  if (mark) node.scrollTop=mark.getBoundingClientRect().top-node.getBoundingClientRect().top+node.scrollTop-4;
-  else node.scrollTop=0;
+  revealFormula(node);
+}
+function revealFormula(node:HTMLElement) {
+  // A marked argument may itself run over several lines. Bring the
+  // beginning into view without scrolling Excel's pane or the links table.
+  const start=node.querySelector('mark')?.getClientRects()[0];
+  if (!start) { node.scrollTop=0;return; }
+  const style=getComputedStyle(node),line=parseFloat(style.lineHeight) || 1;
+  const offset=start.top-node.getBoundingClientRect().top+node.scrollTop-node.clientTop-parseFloat(style.paddingTop);
+  node.scrollTop=Math.round(offset/line)*line;
 }
 function tintSelection() {
-  if (openedAt && previewed && !closing) tint?.show(previewed,currentBranch()?.root.ref);
+  if (openedAt && previewed && !closing && !panelHidden) tint?.show(previewed,currentBranch()?.root.ref);
   else tint?.clear();
+}
+function paintDisclosure(tr:HTMLTableRowElement,entry:VisibleRow) {
+  const twist=tr.querySelector<HTMLElement>('.twisty')!;
+  if (entry.expandable) {
+    tr.setAttribute('aria-expanded',String(entry.expanded));
+    twist.textContent=entry.expanded?'▾':'▸';
+    twist.title=entry.expanded?'Collapse (Left)':'Expand (Right)';
+  } else {
+    tr.removeAttribute('aria-expanded');
+    twist.textContent=entry.circular?'↩':'';
+    twist.title=entry.circular?'Already on this path':'';
+  }
+}
+let disclosureTicket=0,disclosureTimer=0;
+let panelRows:{first:number;last:number;revision:number}|undefined;
+let panelHidden=false,checking=false;
+let nextCheck:(()=>Promise<void>)|undefined;
+let renderedRevision=-1;
+function stopDisclosures() {
+  disclosureTicket++;
+  window.clearTimeout(disclosureTimer);
+  nextCheck=undefined;
+}
+function resetDisclosures() {
+  stopDisclosures();
+  panelRows=undefined;
+  panelHidden=false;
+}
+function resumeDisclosures() {
+  if (!floating()) paneDisclosures();
+  else if (panelRows?.revision===revision) discover(panelRows.first,panelRows.last);
+}
+// An Excel count can be slow. Allow at most one in flight and retain only
+// the newest viewport. Never put a background read ahead of keys or Escape
+// in the navigation queue.
+async function checkVisible() {
+  if (checking) return;
+  checking=true;
+  try {
+    while (nextCheck) {
+      const run=nextCheck;
+      nextCheck=undefined;
+      await run();
+    }
+  } finally { checking=false; }
+}
+function paneDisclosures() {
+  if (floating() || closing || !openedAt || sidebarHidden || (document.hidden && !paneShown)) return;
+  const scroller=byId('scroll');
+  const top=scroller.getBoundingClientRect().top+scroller.clientTop;
+  const head=scroller.querySelector('thead')!.getBoundingClientRect().height;
+  const rows=byId('rows').querySelectorAll('tr');
+  let first=-1,last=-1;
+  for (let i=0;i<rows.length;i++) {
+    const rect=rows[i].getBoundingClientRect();
+    if (rect.top>=top+scroller.clientHeight) break;
+    if (rect.bottom<=top+head) continue;
+    if (first<0) first=i;
+    last=i;
+  }
+  if (first>=0) discover(first,last);
+}
+// Only check cells currently on screen. Yield to navigation between Excel
+// requests, drop stale results on a view change and never move the selection
+// or re-focus a row just to add an arrow.
+function discover(first:number,last:number) {
+  stopDisclosures();
+  const ticket=disclosureTicket,view=outline,components=inTree(),source=openedAt;
+  if (!view || !source || closing || manualGridSelection || panelHidden || renderedRevision!==revision) return;
+  const current=()=>ticket===disclosureTicket && view===outline && source===openedAt &&
+    components===inTree() && !manualGridSelection && !closing && !movingView && !panelHidden;
+  const page=flat.slice(pageStart,pageStart+pageSize);
+  const candidates=page.slice(first,last+1).filter(e=>e.row.ref && !e.circular &&
+    view.disclosure(e.row,components)===undefined);
+  if (!candidates.length) return;
+  const rows=byId('rows').querySelectorAll('tr');
+  const run=async()=>{
+    for (const {row} of candidates) {
+      if (waiting && current()) await pending;
+      if (!current()) break;
+      if (view.disclosure(row,components)!==undefined) continue;
+      const result=await hasTraceChildren(view.mode,row.ref!,components);
+      if (!current()) break;
+      if (result===undefined) continue;
+      view.remember(row,components,result);
+      if (!result) continue;
+      // Repeated occurrences of one address share a check. A cyclic
+      // appearance must remain terminal even when its sibling can open.
+      page.forEach((entry,i)=>{
+        if (entry.circular || entry.expandable || view.disclosure(entry.row,components)!==true) return;
+        entry.expandable=true;
+        paintDisclosure(rows[i],entry);
+      });
+      if (traceWindow.ready) {
+        if (waiting) redrawPending=true;
+        else syncWindow();
+      }
+    }
+  };
+  // A frame of debounce prevents a fast scroll from querying passing rows.
+  disclosureTimer=window.setTimeout(()=>{
+    nextCheck=run;
+    void checkVisible();
+  },16);
+}
+byId('scroll').addEventListener('scroll',paneDisclosures,{passive:true});
+// Truncate the sheet name first so the actual cell survives in narrow views.
+function locationLabel(text:string) {
+  const split=text.lastIndexOf('!');
+  if (split<1 || !document.documentElement.classList.contains('mac-pane')) return text;
+  const label=document.createElement('span');
+  const sheet=document.createElement('span');
+  label.className='location';
+  sheet.textContent=text.slice(0,split);
+  label.append(sheet,text.slice(split));
+  return label;
 }
 async function render(focus:boolean,revealChildren=false) {
   if (!outline || !tree) return;
+  stopDisclosures();
   revision++;
   flat=outline.visible(inTree());
   if (!selectedEntry()) selected=tree;
@@ -246,36 +436,41 @@ async function render(focus:boolean,revealChildren=false) {
   byId('pages').hidden=flat.length<=pageSize;
   button('prev-page').disabled=pageStart===0;
   button('next-page').disabled=pageStart+pageSize>=flat.length;
-  for (const {row,depth,expandable,expanded,circular} of page) {
+  for (const entry of page) {
+    const {row,depth,expanded}=entry;
     const tr=document.createElement('tr');
     tr.tabIndex=row===selected ? 0 : -1;
     tr.setAttribute('aria-current',String(row===selected));
     tr.setAttribute('aria-level',String(depth+1));
     tr.setAttribute('aria-selected',String(row===selected));
-    if (expandable) tr.setAttribute('aria-expanded',String(expanded));
     if (row===tree) tr.classList.add('source');
     if (row.group) tr.classList.add('group');
     if (row===tree && action) tr.title='Double-click to '+action.toLowerCase();
     if (row.group) tr.title='Double-click to '+(expanded?'collapse':'expand')+' this group';
     if (row===selected) target=tr;
     const cell=tr.insertCell();
-    cell.style.paddingLeft=(3+Math.min(depth,10)*11)+'px';
+    cell.style.setProperty('--indent','min('+(3+Math.min(depth,10)*11)+'px, 11vw)');
     const twist=document.createElement('span'); twist.className='twisty';
     twist.setAttribute('aria-hidden','true');
-    if (expandable) {
-      twist.textContent=expanded?'▾':'▸';
-      twist.title=expanded?'Collapse (Left)':'Expand (Right)';
-      twist.onclick=e=>{e.stopPropagation();void queue(async()=>{
+    twist.onclick=e=>{
+      if (!entry.expandable) return;
+      e.stopPropagation();
+      if (e.detail<2) void queue(async()=>{
         if (row!==selected || highlighted) await preview(row);
         await toggle(row);
-      });};
-      twist.ondblclick=e=>e.stopPropagation();
-    } else if (circular) {
-      twist.textContent='↩';
-      twist.title='Already on this path';
+      });
+    };
+    twist.ondblclick=e=>{if (entry.expandable) e.stopPropagation();};
+    const compact=row.ref && row.title.includes('!') && row.title.length>12;
+    cell.title=!inTree() && row.ref ? row.ref.address : row.title;
+    cell.append(twist,compact ? row.ref!.address : cell.title);
+    paintDisclosure(tr,entry);
+    for (const field of [row.info,row.value,row.location]) {
+      const detail=tr.insertCell();
+      detail.title=field || '';
+      if (detail.cellIndex===3) detail.append(locationLabel(detail.title));
+      else detail.textContent=detail.cellIndex===2 ? detail.title.trim() : detail.title;
     }
-    cell.append(twist,!inTree() && row.ref ? row.ref.address : row.title);
-    for (const field of [row.info,row.value,row.location]) tr.insertCell().textContent=field || '';
     // Selecting the worksheet on the first click can blur WebKit between
     // clicks. It still delivers the second pointer release, but may drop
     // click and dblclick. Handle that release once, with a dblclick fallback.
@@ -291,11 +486,14 @@ async function render(focus:boolean,revealChildren=false) {
     tr.ondblclick=()=>{if (!handled) open(); handled=false;};
     body.append(tr);
   }
+  renderedRevision=revision;
   button('inputs').setAttribute('aria-pressed',String(nav.mode==='inputs'));
   button('dependents').setAttribute('aria-pressed',String(nav.mode==='dependents'));
   describeStep();
   drawFormula();
+  if (!floating()) fitRows(byId('scroll'));
   if (focus && target) focusRow(target,revealChildren);
+  paneDisclosures();
   tintSelection();
 }
 async function setTrace(focus=true,prior?:View) {
@@ -316,7 +514,8 @@ function showTraceCount() {
   const unit=(nav.mode==='inputs'?'precedent':'dependent')+(refs.some(row=>row.group)?' area':'');
   const shortcut=nav.mode==='inputs'?'Ctrl+Q':'Ctrl+Shift+Q';
   const hint=selected===tree && !button('list').hidden ?
-    shortcut+' to '+button('list').textContent?.toLowerCase() : '→ expand · ← collapse';
+    shortcut+' to '+button('list').textContent?.toLowerCase() :
+    selectedEntry()?.expandable ? '→ expand · ← collapse' : '↑ ↓ preview · Esc return';
   byId('status').textContent=count ? count+' direct '+unit+(count===1?'':'s')+' · '+hint
     : 'Excel found no direct '+(nav.mode==='inputs'?'precedents':'dependents')+' for this selection.';
 }
@@ -329,6 +528,8 @@ function isHighlighted(row:TreeRow,owner:Branch) {
     (!highlighted.firstOnly || ref.address===highlighted.address);
 }
 function describeStep() {
+  const step=byId('step');
+  step.removeAttribute('title');
   const entry=selectedEntry();
   const branch=entry?.branch;
   button('back').disabled=!nav.canGoBack && !entry?.parent;
@@ -350,7 +551,6 @@ function describeStep() {
   }
   const i = selected && branch ? branch.references.indexOf(selected)+1 : 0;
   const label = nav.mode === 'inputs' ? 'Precedent' : 'Dependent';
-  const step=byId('step');
   const parent=entry?.parent?.group;
   if (selected===branch?.root) step.textContent='Exploring '+(selected?.location || '');
   else if (selected?.group?.kind==='sheet') {
@@ -360,6 +560,11 @@ function describeStep() {
     step.textContent='Cell '+(parent.members.indexOf(selected)+1)+' of '+parent.members.length+' · '+selected.location;
   } else step.textContent=(inTree() ? 'Component' : label+' '+i+' of '+branch?.references.length) +
     ' · ' + (selected?.location || selected?.title || '');
+  const text=step.textContent;
+  if (selected?.location && text.endsWith(selected.location)) {
+    step.title=text;
+    step.replaceChildren(text.slice(0,-selected.location.length),locationLabel(selected.location));
+  }
   if (selected===branch?.root || !selected?.ref || selected.group) byId('target-formula').textContent='';
 }
 
@@ -373,6 +578,7 @@ async function leaveGroup(next?:CellRef,previous=previewed) {
   }
 }
 function manualSelection() {
+  stopDisclosures();
   redrawPending=true;
   manualGridSelection=true;
   tint?.clear();
@@ -382,6 +588,7 @@ function manualSelection() {
   describeStep();
   drawFormula();
   byId('target-formula').textContent='';
+  byId('step').removeAttribute('title');
   byId('step').textContent=traceWindow.native
     ? 'Grid selection · Esc returns'
     : 'Grid selection · Esc returns · Enter keeps';
@@ -448,9 +655,11 @@ async function toggleHighlight() {
 async function preview(row:TreeRow) {
   const index=flat.findIndex(item=>item.row===row);
   if (index<0) return;
+  const returning=manualGridSelection;
   manualGridSelection=false;
   const {branch}=flat[index];
   tint?.clear();
+  byId('target-formula').scrollTop=0;
   byId('target-formula').textContent='';
   const target=rowTarget(row) || branch.root.ref;
   if (target) {
@@ -478,12 +687,16 @@ async function preview(row:TreeRow) {
     elements[i].setAttribute('aria-current',String(item===row));
     elements[i].setAttribute('aria-selected',String(item===row));
     if (item===row) {
-      elements[i].cells[2].textContent=row.value || '';
-      focusRow(elements[i]);
+      const value=elements[i].cells[2];
+      value.title=row.value || '';
+      value.textContent=value.title.trim();
     }
   });
   describeStep();
   drawFormula();
+  // The selected formula can change the available list height.
+  focusRow(elements[index-pageStart]);
+  if (returning) resumeDisclosures();
   tintSelection();
 }
 async function toggle(row:TreeRow) {
@@ -493,6 +706,10 @@ async function toggle(row:TreeRow) {
   if (!entry) return;
   if (entry.circular) {
     byId('status').textContent='This reference is already on the current path.';
+    return;
+  }
+  if (!entry.expandable && outline.disclosure(row,inTree())===false) {
+    if (row.ref) byId('status').textContent='No direct '+(nav.mode==='inputs'?'precedents':'dependents')+' for '+row.location+'.';
     return;
   }
   if (entry.expanded) {
@@ -588,13 +805,16 @@ async function back() {
   else if (tree) await preview(tree);
 }
 async function close(restore:boolean, hostClosed=false) {
+  resetDisclosures();
   focusTicket++;
   manualGridSelection=false;
   selectionCheck=undefined;
   tint?.clear();
   paneShown=false;
   lastKey=undefined;
-  const alreadyHidden=sidebarHidden;
+  // Only the floating path deliberately hid a pane. Always ask Excel to
+  // hide a docked view, even if its last visibility notification is stale.
+  const alreadyHidden=sidebarHidden && traceWindow.active;
   traceWindow.close();
   const source=openedAt;
   const previous=previewed;
@@ -691,10 +911,14 @@ function move(key:string) {
   const next=key==='Home' ? tree : key==='ArrowUp' ? flat[i-1]?.row : flat[i+1]?.row;
   if (next) return preview(next);
 }
-document.addEventListener('pointerdown',()=>{lastKey=undefined;focusTicket++;},true);
+document.addEventListener('pointerdown',event=>{lastKey=undefined;focusTicket++;useVisiblePane(event);},true);
+// VoiceOver can send a click with no preceding pointer event.
+document.addEventListener('click',useVisiblePane,true);
+window.addEventListener('keydown',useVisiblePane,true);
 function escapeKey(e:KeyboardEvent) {
   if (e.isComposing || e.metaKey || e.altKey || e.ctrlKey || (!openedAt && !paneShown)) return;
   if (e.key!=='Escape' && e.key!=='Esc' && e.code!=='Escape' && e.keyCode!==27) return;
+  if (e.type==='keyup' && traceWindow.active) useVisiblePane(e);
   e.preventDefault();
   e.stopImmediatePropagation();
   void dismiss(true);
@@ -729,6 +953,19 @@ document.addEventListener('keydown',e=>{
 
 Office.onReady(async info=>{
   if (info.host!==Office.HostType.Excel) { byId('status').textContent='Open Formula Trace in Excel.';return; }
+  if (Office.PlatformType && Office.context.platform===Office.PlatformType.Mac) {
+    document.documentElement.classList.add('mac-pane');
+    const header=byId('scroll').querySelector('th');
+    if (header) header.textContent='Reference';
+    byId('step').after(byId('formula'),byId('options'));
+    // Compact panes may scroll the entire webview to reach a settings
+    // disclosure. Bring its controls back when both drawers are closed.
+    document.querySelectorAll('details').forEach(details=>{
+      details.addEventListener('toggle',()=>{
+        if (!details.open && !document.querySelector('details[open]')) window.scrollTo(0,0);
+      });
+    });
+  }
   tint=new CellTint(mode=>{
     const indicator=byId('tint');
     if (indicator.dataset.mode===mode) return;
@@ -748,18 +985,47 @@ Office.onReady(async info=>{
     const row=byId('rows').querySelector<HTMLTableRowElement>('tr[aria-current=true]');
     if (row) focusRow(row);
   };
+  if (typeof ResizeObserver!=='undefined') {
+    // Rewrap around the selected term and reveal the active link. A
+    // resize must never call focus(), select a cell or start a new trace.
+    const sizing=new ResizeObserver(changes=>{
+      if (floating() || closing || !openedAt) return;
+      for (const {target} of changes) {
+        if (target.id==='formula') revealFormula(byId('formula'));
+        else {
+          fitRows(byId('scroll'));
+          const row=byId('rows').querySelector<HTMLTableRowElement>('tr[aria-current=true]');
+          if (row) revealRow(row);
+          paneDisclosures();
+        }
+      }
+    });
+    sizing.observe(byId('formula'));
+    sizing.observe(byId('scroll'));
+  }
   window.addEventListener('blur',lostFocus);
   window.addEventListener('focus',()=>{
     if (floating()) return;
     focusTicket++;
     if (openedAt && !closing) paneShown=true;
+    paneDisclosures();
     if (openedAt && !closing && document.activeElement?.closest('#rows')) tintSelection();
   });
+  document.addEventListener('visibilitychange',()=>{
+    if (floating()) return;
+    if (document.hidden) stopDisclosures();
+    else paneDisclosures();
+  });
   const host=window as Window & {connectTrace?:(fn:(mode:Mode)=>Promise<void>)=>void};
-  if (host.connectTrace) host.connectTrace(mode=>shortcutKey(mode,'office'));
+  let receivedTraceCommand=false;
+  const runTrace=(mode:Mode)=>{
+    receivedTraceCommand=true;
+    return shortcutKey(mode,'office');
+  };
+  if (host.connectTrace) host.connectTrace(runTrace);
   else {
-    Office.actions.associate('TraceInputs',()=>shortcutKey('inputs','office'));
-    Office.actions.associate('TraceUsers',()=>shortcutKey('dependents','office'));
+    Office.actions.associate('TraceInputs',()=>runTrace('inputs'));
+    Office.actions.associate('TraceUsers',()=>runTrace('dependents'));
   }
   Office.actions.associate('ToggleMap',()=>shortcutKey('map','office'));
   Office.actions.associate('ReturnCell',()=>openedAt && paneShown ? dismiss(true) : queue(back));
@@ -837,13 +1103,19 @@ Office.onReady(async info=>{
       });
     };
   }
-  async function openFromRibbon() {
+  async function openFromRibbon(initial=false) {
+    // Excel can start the shared runtime hidden, or queue a shortcut in
+    // index.html before the module loads. Only the command owns that open.
+    const skip=()=>initial && (receivedTraceCommand || (!paneShown && document.hidden));
+    if (skip()) return;
     await nav.refresh('inputs',true);
+    if (skip()) return;
     closedRoot=undefined;
     openedAt=nav.current && {sheetId:nav.current.sheetId,address:nav.current.address};
-    await setTrace();
-    if ((paneShown || (!document.hidden && document.hasFocus())) && waiting===1 &&
-        traceWindow.preferred && traceWindow.available) await showWindow();
+    const visible=()=>paneShown || (!document.hidden && document.hasFocus());
+    const preferWindow=traceWindow.preferred && traceWindow.available;
+    await setTrace(visible() && !preferWindow);
+    if (!skip() && visible() && waiting===1 && preferWindow) await showWindow();
   }
   if (Office.addin.onVisibilityModeChanged) {
     // The shared runtime stays alive after the native pane or floating window closes.
@@ -867,8 +1139,8 @@ Office.onReady(async info=>{
       }
     }).catch(()=>{ /* Host doesn't expose native window close events. */ });
   }
-  window.addEventListener('pagehide',()=>{traceWindow.close();tint?.clear();});
-  await queue(openFromRibbon);
+  window.addEventListener('pagehide',()=>{stopDisclosures();traceWindow.close();tint?.clear();});
+  await queue(()=>openFromRibbon(true));
   // The shared runtime registers once for this workbook. These events do no
   // work unless a group is being previewed and never write to a worksheet.
   void Excel.run(async ctx=>{

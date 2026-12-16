@@ -1,39 +1,81 @@
 // Per-user helper. The bundled app talks to this process over private pipes.
 // HTTPS exposes the asset allowlist and two same-origin, bounded UI channels.
-import { spawn, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import https from 'node:https';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { createPanelBridge } from './mac-panel.mjs';
 import { catalog } from './mac-catalog.mjs';
 import { failure, profile } from './mac-identity.mjs';
-import { createMacOverlay } from './mac-overlay.mjs';
+import { validFrame } from './mac-overlay.mjs';
 import { createPaneServer } from './pane-server.mjs';
 
-const routes = ['index.html','build/pane.js','build/floating.js','build/mac-panel.js','window.html','build/dialog.js','window.css','shortcuts.json'];
+const routes = ['index.html','build/pane.js','build/floating.js','build/mac-panel.js','window.html','build/dialog.js','window.css','pane.css','mac-pane.css','shortcuts.json'];
 const addresses = ['127.0.0.1','::1'];
-const native = join(dirname(process.execPath),'TraceOverlay');
 
-// End the native tint process after five quiet seconds, including a crashed
-// pane. The next selection starts a fresh one. No idle screen polling.
-export function lazyOverlay(make = () => createMacOverlay(() =>
-  spawn(native,[String(process.ppid)],{stdio:['pipe','pipe','ignore']})), grace = 5000) {
-  let overlay, timer;
-  function close() { clearTimeout(timer); overlay?.close(); overlay = undefined; }
-  return {close,update(frame) {
-    overlay ??= make();
-    const result = overlay.update(frame);
-    if (!timer || [200,202].includes(result)) {
-      clearTimeout(timer);
-      timer = setTimeout(()=>{timer=undefined;close();}, grace);
-      timer.unref();
+// The packaged launcher already owns AppKit. Starting a second application
+// here can steal focus from the trace just as the first frame arrives.
+// Keep at most one outstanding frame and one replacement. The serial is
+// local to this pipe and cannot be used to authorize a workbook request.
+export function launcherOverlay(report, timeout=800) {
+  let owner, pending, next, serial=0, closed=false;
+  function dispatch(frame) {
+    const token=String(++serial);
+    const timer=setTimeout(()=>finish(202),timeout);
+    pending={...frame,token,timer};
+    report({event:'tint',token,value:JSON.stringify({areas:frame.areas,until:frame.until})});
+  }
+  function finish(status) {
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    pending.resolve(status);
+    pending=undefined;
+    const following=next;
+    next=undefined;
+    if (following) dispatch(following);
+  }
+  return {
+    update(frame) {
+      if (closed) return 501;
+      if (!validFrame(frame)) return 400;
+      const {token,claim,areas}=frame;
+      if (claim && areas.length) owner=token;
+      if (owner!==token) return 409;
+      if (!areas.length) owner=undefined;
+      return new Promise(resolve=>{
+        const item={areas,until:Date.now()+1100,resolve};
+        if (!pending) dispatch(item);
+        else if (!areas.length) {
+          // A close must remove the tint immediately, even if its preceding
+          // draw has not acknowledged yet. Ignore that old reply by serial.
+          next?.resolve(202);
+          next=undefined;
+          finish(202);
+          dispatch(item);
+        } else {
+          next?.resolve(202);
+          next=item;
+        }
+      });
+    },
+    input({token,value}) {
+      if (!pending || token!==pending.token) return;
+      if (value==='visible' || value==='hidden') {
+        finish(value==='visible' || !pending.areas.length ? 200 : 202);
+      }
+    },
+    close() {
+      closed=true;
+      owner=undefined;
+      next?.resolve(501);
+      next=undefined;
+      finish(501);
     }
-    return result;
-  }};
+  };
 }
 
 async function fetchLocal(host, port, ca, file) {
@@ -51,12 +93,12 @@ async function fetchLocal(host, port, ca, file) {
 // Reserve both literal loopback addresses before changing trust or Excel.
 // A busy IPv4 or IPv6 socket aborts the whole start, including on upgrade.
 export async function serveDirect({home, operation, vault, trust, port = 3000,
-    panel, overlay = lazyOverlay(), stopped = () => false, catalogAction = catalog}) {
+    panel, overlay, stopped = () => false, catalogAction = catalog}) {
   const identity = profile({home,vault,trust});
   const servers = [];
   function close() {
     panel?.close();
-    overlay.close();
+    overlay?.close();
     for (const server of servers) if (server.listening) {
       server.close();
       server.closeAllConnections();
@@ -119,12 +161,14 @@ export async function bridge({operation, input = process.stdin, output = process
   const lines = createInterface({input});
   const report = data => output.write(JSON.stringify(data)+'\n');
   const panel=createPanelBridge(report);
+  const overlay=launcherOverlay(report);
   let pending, session, stopping = false;
   const signals = ['SIGINT','SIGTERM','SIGHUP'];
   function stop() {
     if (stopping) return;
     stopping = true;
     session?.close();
+    overlay.close();
     if (pending) { pending.reject(failure('vault')); pending = undefined; }
     lines.close();
     input.pause();
@@ -147,8 +191,8 @@ export async function bridge({operation, input = process.stdin, output = process
     try { reply = JSON.parse(line); } catch { return stop(); }
     // The private UI channel is active only after setup has finished. It
     // can never answer a vault request or expose a key to the panel.
-    if (reply?.event==='panel') {
-      if (session && !pending && !stopping) panel.input(reply);
+    if (reply?.event==='panel' || reply?.event==='tint') {
+      if (session && !pending && !stopping) (reply.event==='panel'?panel:overlay).input(reply);
       return;
     }
     if (!pending) return stop();
@@ -158,7 +202,7 @@ export async function bridge({operation, input = process.stdin, output = process
     else current.reject(failure('vault'));
   });
   try {
-    session = await start({...options,operation,vault,panel,stopped:()=>stopping});
+    session = await start({...options,operation,vault,panel,overlay,stopped:()=>stopping});
     if (stopping) { session.close(); return; }
     if (operation === 'remove' || operation === 'diagnose' || operation === 'preflight') {
       report({event:operation === 'remove' ? 'removed' : 'checked',status:session.status});

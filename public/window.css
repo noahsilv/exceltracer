@@ -18,7 +18,7 @@ nav button:hover:not(:disabled),footer button:hover:not(:disabled){background:#e
 #tree-option {font-size:12px;white-space:nowrap}
 .summary {background:#fff;border:1px solid #d1d9e2;border-radius:5px;min-width:0}
 #step {padding:6px 10px;color:#29465f;max-width:43%;max-height:3.1em;overflow:auto;flex:none}
-#formula {flex:1;border:0;border-left:1px solid #dbe2e9;padding:5px 10px;max-height:3.1em;overflow:auto}
+#formula {flex:1;min-height:0;border:0;border-left:1px solid #dbe2e9;padding:5px 10px;max-height:clamp(2.8em,24vh,15em)}
 #scroll {flex:1 1 auto;height:auto;min-height:64px;border-color:#c6cfd9;border-radius:5px;max-height:none}
 #scroll td,#scroll th {padding:4px 12px;font-size:13px}
 #scroll td {max-width:45ch;text-overflow:ellipsis;overflow:hidden}
@@ -36,7 +36,7 @@ footer {flex-wrap:nowrap;font-size:12px;color:#43596b;min-height:18px}
   nav {gap:4px;padding:0}
   #scroll td,#scroll th {padding:2px 6px;font-size:12px}
   nav button,footer button {padding:3px 6px}
-  #formula,#step {max-height:2.6em;padding:3px 6px}
+  #formula,#step {max-height:clamp(2.6em,21vh,9em);padding:3px 6px}
   .hint {display:none}
 }
 #tools {display:flex;align-items:center;gap:6px}
@@ -58,12 +58,14 @@ footer {flex-wrap:nowrap;font-size:12px;color:#43596b;min-height:18px}
   main {padding:5px 7px;gap:4px}
   nav {flex:none}
   nav button,.view-choices button {font-size:11.5px;padding:3px 5px;line-height:1.3}
-  #step,#formula {white-space:nowrap;font-size:12px;padding:3px 6px;max-height:1.5em}
+  #step,#formula {font-size:12px;padding:3px 6px}
+  #formula {max-height:clamp(2.8em,21vh,9em)}
+  #step {white-space:nowrap;max-height:1.5em}
   #step {overflow:hidden;text-overflow:ellipsis}
   .summary {flex:none}
   #scroll {min-height:54px}
   #scroll td,#scroll th {padding:2px 7px;font-size:12px;line-height:1.3}
-  #target-formula {font-size:11px;white-space:nowrap;max-height:1.5em;flex:none}
+  #target-formula {font-size:11px;max-height:clamp(1.5em,13vh,6em);flex:none}
   #target-formula:empty {display:none}
   footer {min-height:15px;gap:4px;font-size:11px;flex:none}
   footer button {padding:1px 4px;font-size:11px;white-space:nowrap}

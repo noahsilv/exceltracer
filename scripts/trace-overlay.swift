@@ -1,10 +1,23 @@
-// Formula Trace's click-through cell tint. The input is geometry only, in
-// Excel's top-left screen coordinates. No screen capture or input monitoring.
+// Click-through shading in Excel's top-left screen coordinates.
+// The packaged app draws in its existing process. Only the portable launcher
+// uses the standalone entry point at the end of this file.
 import AppKit
 
-private struct Frame: Decodable {
+struct TintFrame: Decodable {
     let until: Double
     let areas: [[Int]]
+    var valid: Bool {
+        until.isFinite && areas.count <= 24 && areas.allSatisfy { area in
+            area.count == 5 && (-65536...65536).contains(area[0]) &&
+            (-65536...65536).contains(area[1]) && (1...8192).contains(area[2]) &&
+            (1...8192).contains(area[3]) && (0...1).contains(area[4])
+        }
+    }
+}
+
+private final class TintPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
 }
 
 private final class Tint: NSView {
@@ -21,24 +34,28 @@ private final class Tint: NSView {
     }
 }
 
-private final class Overlay {
-    private var panels: [NSPanel] = []
+final class TraceShading {
+    private var panels: [TintPanel] = []
     private var expiration: Double = 0
+    private var timer: Timer?
     private var previousCount = -1
-    // Only the direct install supplies its own launcher PID. The portable
-    // launcher continues to draw exclusively when Excel is in front.
-    private let launcher = CommandLine.arguments.count == 2 ? pid_t(CommandLine.arguments[1]) : nil
+    private let traceVisible: () -> Bool
+    private let reportCount: (Int) -> Void
 
-    func report() {
-        let visible = panels.filter { $0.isVisible }.count
-        guard visible != previousCount else { return }
-        previousCount = visible
-        FileHandle.standardOutput.write(Data("\(visible)\n".utf8))
+    init(traceVisible: @escaping () -> Bool = { false }, report: @escaping (Int) -> Void = { _ in }) {
+        self.traceVisible = traceVisible
+        self.reportCount = report
     }
 
-    private func newPanel() -> NSPanel {
-        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                            backing: .buffered, defer: false)
+    private func report(_ count: Int) {
+        guard count != previousCount else { return }
+        previousCount = count
+        reportCount(count)
+    }
+
+    private func newPanel() -> TintPanel {
+        let panel = TintPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                              backing: .buffered, defer: false)
         panel.contentView = Tint(frame: .zero)
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -46,6 +63,7 @@ private final class Overlay {
         panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
+        panel.isRestorable = false
         panel.level = .floating
         panel.collectionBehavior = [.transient, .ignoresCycle, .fullScreenAuxiliary, .moveToActiveSpace]
         return panel
@@ -55,30 +73,32 @@ private final class Overlay {
         guard Date().timeIntervalSince1970 * 1000 < expiration,
               let front=NSWorkspace.shared.frontmostApplication else { return false }
         if front.bundleIdentifier == "com.microsoft.Excel" { return true }
-        // The compact explorer is now a key window. It must not suppress
-        // the tint underneath it or draw on another app's windows.
-        return launcher != nil && front.processIdentifier == launcher &&
-            front.bundleIdentifier == "io.github.noahsilv.formulatrace"
-    }
-
-    func expire() {
-        if !canDisplay { clear() }
+        return front.processIdentifier == ProcessInfo.processInfo.processIdentifier && traceVisible()
     }
 
     func clear() {
-        expiration = 0
-        for panel in panels where panel.isVisible { panel.orderOut(nil) }
-        report()
+        timer?.invalidate()
+        timer=nil
+        expiration=0
+        for panel in panels {
+            panel.orderOut(nil)
+            panel.close()
+        }
+        panels.removeAll()
+        report(0)
     }
 
-    func display(_ frame: Frame) {
-        expiration = min(frame.until, Date().timeIntervalSince1970 * 1000 + 1.25 * 1000)
-        guard canDisplay, let top = NSScreen.screens.first?.frame.maxY else { clear(); return }
+    // Geometry is the only data this renderer receives. Expires even if
+    // Excel is busy, the task pane unloads or the local connection drops.
+    @discardableResult func display(_ frame: TintFrame) -> Bool {
+        guard frame.valid, !frame.areas.isEmpty else { clear(); return false }
+        expiration = min(frame.until, Date().timeIntervalSince1970 * 1000 + 1250)
+        guard canDisplay, let top = NSScreen.screens.first?.frame.maxY else { clear(); return false }
         var count = 0
-        for area in frame.areas.prefix(24) where area.count == 5 {
+        for area in frame.areas {
             let rect = NSRect(x: CGFloat(area[0]), y: top - CGFloat(area[1]) - CGFloat(area[3]),
                               width: CGFloat(area[2]), height: CGFloat(area[3]))
-            guard !rect.isEmpty, NSScreen.screens.contains(where: { $0.frame.intersects(rect) }) else { continue }
+            guard NSScreen.screens.contains(where: { $0.frame.intersects(rect) }) else { continue }
             if count == panels.count { panels.append(newPanel()) }
             let panel = panels[count]
             if panel.frame != rect { panel.setFrame(rect, display: false) }
@@ -89,24 +109,51 @@ private final class Overlay {
             if !panel.isVisible { panel.orderFrontRegardless() }
             count += 1
         }
+        guard count > 0 else { clear(); return false }
         for panel in panels.dropFirst(count) where panel.isVisible { panel.orderOut(nil) }
-        report()
+        if timer == nil {
+            let expiry=Timer(timeInterval:0.08,repeats:true) { [weak self] timer in
+                guard let self else { timer.invalidate(); return }
+                if !self.canDisplay { self.clear() }
+            }
+            timer=expiry
+            RunLoop.main.add(expiry,forMode:.common)
+        }
+        let shown=panels.prefix(count).filter { $0.isVisible }.count
+        report(shown)
+        return shown>0
     }
+
+    #if PANEL_TEST
+    func checkPassiveWindow() -> Bool {
+        let panel=newPanel()
+        defer { panel.close() }
+        let invalid=TintFrame(until:Double.greatestFiniteMagnitude,areas:[[0,0,Int.max,2,0]])
+        return !panel.canBecomeKey && !panel.canBecomeMain &&
+            panel.ignoresMouseEvents && panel.styleMask.contains(.nonactivatingPanel) &&
+            !panel.isVisible && !invalid.valid && !display(invalid) &&
+            !display(TintFrame(until:0,areas:[[0,0,50,12,1]])) && panels.isEmpty && timer==nil
+    }
+    #endif
 }
 
-let app = NSApplication.shared
-app.setActivationPolicy(.accessory)
-private let overlay = Overlay()
-let timer = Timer(timeInterval: 0.08, repeats: true) { _ in overlay.expire() }
-RunLoop.main.add(timer, forMode: .common)
-overlay.report()
-DispatchQueue.global(qos: .userInitiated).async {
-    while let line = readLine() {
-        let frame = try? JSONDecoder().decode(Frame.self, from: Data(line.utf8))
-        DispatchQueue.main.async {
-            if let frame = frame { overlay.display(frame) } else { overlay.clear() }
+#if !FORMULA_TRACE_APP
+private let portableOverlayService: Void = {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let overlay = TraceShading(report: { count in
+        FileHandle.standardOutput.write(Data("\(count)\n".utf8))
+    })
+    overlay.clear()
+    DispatchQueue.global(qos: .userInitiated).async {
+        while let line = readLine() {
+            let frame = try? JSONDecoder().decode(TintFrame.self, from: Data(line.utf8))
+            DispatchQueue.main.async {
+                if let frame { overlay.display(frame) } else { overlay.clear() }
+            }
         }
+        DispatchQueue.main.async { overlay.clear(); app.terminate(nil) }
     }
-    DispatchQueue.main.async { overlay.clear(); app.terminate(nil) }
-}
-app.run()
+    app.run()
+}()
+#endif

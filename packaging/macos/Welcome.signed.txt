@@ -1,0 +1,7 @@
+Formula Trace for Excel
+
+This installer adds Formula Trace to the Applications folder in your home folder. It installs for your account only and requires no administrator account. It runs no installation scripts.
+
+You need macOS 14 or later and Microsoft 365 desktop Excel with developer add-ins enabled. Before upgrading, quit Formula Trace. You can leave Excel open during installation. Save your work before restarting Excel.
+
+After installation, choose Go → Home → Applications in Finder and open Formula Trace. The app includes its own runtime and a sample workbook. First-time setup asks you to approve the local connection Excel uses and lets you choose whether to open the helper at login. macOS and your organization may require separate approvals for these features.

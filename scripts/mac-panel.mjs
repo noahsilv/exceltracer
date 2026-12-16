@@ -4,7 +4,7 @@
 const tokenPattern=/^[a-f0-9]{32}$/;
 const actions=new Set(['check-selection','shortcut-unavailable','pause-tint','resume-tint','inactive','escape','enter','sidebar','trace-inputs','trace-users','map',
   'ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','tree','inputs','dependents',
-  'back','list','highlight','prev-page','next-page','preview','toggle','drill']);
+  'back','list','highlight','prev-page','next-page','preview','toggle','drill','viewport']);
 const isToken=token=>typeof token==='string' && tokenPattern.test(token);
 const text=(s,limit)=>typeof s==='string' && s.length<=limit;
 function validState(model) {
@@ -70,6 +70,12 @@ export function createPanelBridge(send,{openWait=4800,pollWait=5000,idle=15000}=
     if (!actions.has(action)) return;
     if (index!==undefined && (!Number.isInteger(index) || index<0 || index>=100 || !Number.isSafeInteger(revision))) return;
     const event={action,repeat:repeat===true};
+    if (action==='viewport') {
+      if (index===undefined || !Number.isInteger(item.last) || item.last<index || item.last>=100) return;
+      event.last=item.last;
+      // Only the newest visible interval matters while scrolling.
+      session.events=session.events.filter(e=>e.action!=='viewport');
+    }
     if (action==='check-selection' && item.probe!==undefined) {
       if (!Number.isInteger(item.probe) || item.probe<0 || item.probe>0xffffffff) return;
       event.probe=item.probe;

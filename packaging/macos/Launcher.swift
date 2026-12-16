@@ -12,11 +12,24 @@ private func mayRegister(_ status:SMAppService.Status) -> Bool {
     status == .notRegistered || status == .notFound
 }
 
-private final class Launcher: NSObject, NSApplicationDelegate {
+// Keep the form readable over every background, including a colored worksheet.
+private final class SettingsBody: NSView {
+    override var isOpaque: Bool { true }
+    override func draw(_ dirtyRect:NSRect) {
+        NSColor.windowBackgroundColor.withAlphaComponent(1).setFill()
+        dirtyRect.fill()
+    }
+}
+
+private final class Launcher: NSObject, NSApplicationDelegate, NSToolbarDelegate {
     private var panel: NSWindow!
-    private var statusItem: NSStatusItem!
+    private let settingsBody = SettingsBody(frame:.zero)
+    private var statusItem: NSStatusItem?
+    private var showWarning = false { didSet { updateIcon() } }
+    private lazy var menuBarIcon = MenuBarIcon { [weak self] visible in self?.showIcon(visible) }
     private var helper: LocalHelper?
     private var explorer: FloatingExplorer?
+    private lazy var shading=TraceShading(traceVisible:{ [weak self] in self?.explorer?.showsTrace == true })
     private var ready = false
     private var working = false
     private var quitting = false
@@ -33,7 +46,7 @@ private final class Launcher: NSObject, NSApplicationDelegate {
     private let primary = NSButton(title:"Set up for Excel",target:nil,action:#selector(mainAction))
     private let maintenance = NSButton(title:"Renew certificate…",target:nil,action:#selector(renew))
     private let remove = NSButton(title:"Remove setup…",target:nil,action:#selector(removeSetup))
-    private let connection = NSButton(title:"Check connection",target:nil,action:#selector(checkConnection))
+    private let connection = NSToolbarItem(itemIdentifier:.init("FormulaTrace.checkConnection"))
     private let rowWidth: CGFloat = 518
 
     private func label(_ text: String, size: CGFloat = 13, bold: Bool = false) -> NSTextField {
@@ -43,17 +56,50 @@ private final class Launcher: NSObject, NSApplicationDelegate {
         return field
     }
 
-    private func buildPanel() {
+    func toolbarDefaultItemIdentifiers(_ toolbar:NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.flexibleSpace,connection.itemIdentifier]
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar:NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar)
+    }
+
+    func toolbar(_ toolbar:NSToolbar,itemForItemIdentifier identifier:NSToolbarItem.Identifier,
+                 willBeInsertedIntoToolbar flag:Bool) -> NSToolbarItem? {
+        identifier == connection.itemIdentifier ? connection : nil
+    }
+
+    private func buildPanel(allowGlass:Bool = true) {
         panel = NSWindow(contentRect:NSRect(x:0,y:0,width:576,height:510),
             styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
         panel.title = "Formula Trace"
         panel.isReleasedWhenClosed = false
+        connection.title = "Check connection"
+        connection.label = connection.title
+        connection.toolTip = "Verify that macOS trusts the local Excel connection"
+        connection.isBordered = true
+        connection.autovalidates = false
+        connection.target = self
+        connection.action = #selector(checkConnection)
+        let toolbar = NSToolbar(identifier:"FormulaTrace.settings")
+        toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = false
+        toolbar.autosavesConfiguration = false
+        toolbar.delegate = self
+        panel.toolbarStyle = .unified
+        panel.toolbar = toolbar
+        toolbar.isVisible = true
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), allowGlass, TraceToolbar.canUseGlass {
+            menuBarIcon.picker.bezelStyle = .glass
+        }
+        #endif
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 11
         stack.translatesAutoresizingMaskIntoConstraints = false
-        let view = panel.contentView!
+        let view = settingsBody
         view.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo:view.topAnchor,constant:24),
@@ -79,12 +125,17 @@ private final class Launcher: NSObject, NSApplicationDelegate {
         state.font = .systemFont(ofSize:16,weight:.semibold)
         stack.addArrangedSubview(state)
         paragraph(message,height:65)
-        for button in [login,primary,connection,maintenance,remove] { button.target = self }
+        for button in [login,primary,maintenance,remove] { button.target = self }
         primary.keyEquivalent = "\r"
-        stack.addArrangedSubview(NSStackView(views:[primary,connection]))
+        let quit = NSButton(title:"Quit Formula Trace",target:NSApp,action:#selector(NSApplication.terminate(_:)))
+        let actions = NSStackView(views:[primary,NSView(),quit])
+        actions.widthAnchor.constraint(equalToConstant:rowWidth).isActive = true
+        stack.addArrangedSubview(actions)
         rule()
+        stack.addArrangedSubview(label("Settings",bold:true))
         let settings = NSButton(title:"Login Items…",target:self,action:#selector(openSettings))
         stack.addArrangedSubview(NSStackView(views:[login,settings]))
+        stack.addArrangedSubview(NSStackView(views:[label("Menu bar icon"),menuBarIcon.picker]))
         loginState.textColor = .secondaryLabelColor
         paragraph(loginState,height:34)
         certificate.font = .systemFont(ofSize:12)
@@ -98,44 +149,167 @@ private final class Launcher: NSObject, NSApplicationDelegate {
         let folder = NSButton(title:"Copy manifest and open folder",target:self,action:#selector(copyAndShow))
         let copy = NSButton(title:"Copy folder path",target:self,action:#selector(copyFolder))
         stack.addArrangedSubview(NSStackView(views:[folder,show,copy]))
-        panel.setContentSize(NSSize(width:576,height:max(510,stack.fittingSize.height+52)))
+        let size = NSSize(width:576,height:max(510,stack.fittingSize.height+52))
+        view.setFrameSize(size)
+        panel.setContentSize(size)
+        TraceToolbar.place(view,in:panel,allowGlass:allowGlass)
         panel.center()
     }
 
     #if PANEL_TEST
+    private func checkSettingsChrome(allowGlass: Bool) -> Bool {
+        guard let root = panel.contentView, let toolbar = panel.toolbar else { return false }
+        root.layoutSubtreeIfNeeded()
+        guard !panel.isVisible, panel.toolbarStyle == .unified, toolbar.isVisible,
+              toolbar.items.contains(where:{ $0 === connection }),
+              toolbar.visibleItems?.contains(where:{ $0 === connection }) == true,
+              connection.isBordered, connection.title == "Check connection",
+              connection.target === self, connection.action == #selector(checkConnection),
+              !connection.autovalidates, settingsBody.isOpaque,
+              abs(settingsBody.frame.height-panel.contentLayoutRect.height) < 1,
+              abs(settingsBody.frame.width-panel.contentLayoutRect.width) < 1 else {
+            print("Settings toolbar or content layout failed",settingsBody.frame,panel.contentLayoutRect)
+            return false
+        }
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            if allowGlass && TraceToolbar.canUseGlass {
+                let effects = root.subviews.compactMap { $0 as? NSGlassEffectView }
+                guard effects.count == 1, let glass = effects.first, glass.style == .regular,
+                      glass.contentView != nil, !glass.hasAmbiguousLayout,
+                      !settingsBody.hasAmbiguousLayout, !panel.isOpaque, panel.titlebarAppearsTransparent,
+                      glass.frame.height > 0, abs(glass.frame.maxY-root.bounds.maxY) < 1,
+                      abs(glass.frame.minY-settingsBody.frame.maxY) < 1,
+                      abs(glass.frame.width-settingsBody.frame.width) < 1,
+                      !glass.frame.intersects(settingsBody.frame),
+                      menuBarIcon.picker.bezelStyle == .glass else {
+                    print("Native settings glass failed",effects.first?.frame as Any,settingsBody.frame,
+                          "Picker style",menuBarIcon.picker.bezelStyle.rawValue)
+                    return false
+                }
+                return true
+            }
+            guard menuBarIcon.picker.bezelStyle != .glass else { return false }
+        }
+        #endif
+        return root === settingsBody && !panel.titlebarAppearsTransparent && panel.isOpaque
+    }
+
     func validatePanel() -> Bool {
         guard mayRegister(.notRegistered), mayRegister(.notFound), !mayRegister(.enabled), !mayRegister(.requiresApproval) else { return false }
-        guard FloatingExplorer.checkLayout() else { return false }
+        guard shading.checkPassiveWindow(), FloatingExplorer.checkLayout() else { return false }
+        print("Verified click-through shading cannot become the key or main window.")
+        checkMenuBarIcon()
+        showIcon(false)
+        guard statusItem == nil else { return false }
+        if let icon = ProcessInfo.processInfo.environment["TRACE_TEST_ICON"] {
+            NSApp.applicationIconImage = NSImage(contentsOfFile:icon)
+        }
         buildPanel()
+        let fallback = Launcher()
+        fallback.buildPanel(allowGlass:false)
+        for style in [NSAppearance.Name.aqua, .darkAqua] {
+            panel.appearance = NSAppearance(named:style)
+            fallback.panel.appearance = NSAppearance(named:style)
+            guard checkSettingsChrome(allowGlass:true), fallback.checkSettingsChrome(allowGlass:false) else {
+                print("Settings appearance failed",style)
+                return false
+            }
+        }
+        print(TraceToolbar.canUseGlass
+            ? "Verified native Liquid Glass settings title bar and picker, solid content and standard fallback in both appearances."
+            : "Verified standard accessible settings in both appearances. Native glass is unavailable or disabled.")
         state.stringValue = "Helper ready · check the manifest"
         message.stringValue = "The helper serves Excel on this Mac at https://localhost:3000. Setup adds a one-year, localhost-only certificate to your login Keychain and tries to add Formula Trace to Excel. Approve only if permitted."
         certificate.stringValue = "HTTPS · localhost only · Expires 2027-12-14 (UTC)"
         loginState.stringValue = "Automatic startup needs attention. Check Login Items in System Settings. You can also open Formula Trace from your Applications folder."
         primary.title = "Open sample in Excel"
-        guard let view = panel.contentView, let stack = view.subviews.first as? NSStackView else { return false }
+        let view = settingsBody
+        guard let stack = view.subviews.first as? NSStackView else { return false }
         view.layoutSubtreeIfNeeded()
         print("Setup panel", Int(view.bounds.width), "×", Int(view.bounds.height), "with",stack.arrangedSubviews.count,"rows")
         guard !panel.isVisible, view.bounds.contains(stack.frame) else { return false }
+        let picker = menuBarIcon.picker
+        let originalIndex = picker.indexOfSelectedItem
+        guard picker.numberOfItems == 4, originalIndex >= 0 else { return false }
+        // Changing the displayed label must leave room for the longest option.
+        // Don't send the action or write these test choices to user defaults.
+        for index in 0..<picker.numberOfItems {
+            picker.selectItem(at:index)
+            view.layoutSubtreeIfNeeded()
+            guard picker.frame.width >= picker.fittingSize.width - 1,
+                  picker.convert(picker.bounds,to:view).maxX <= view.bounds.maxX else { return false }
+        }
+        picker.selectItem(at:originalIndex)
+        view.layoutSubtreeIfNeeded()
         for row in stack.arrangedSubviews {
             // AppKit text fields draw a 2 pt bezel outside their alignment rect.
             let rect = row.alignmentRect(forFrame:row.frame)
             if rect.maxX > rowWidth + 1 || rect.minX < -1 { return false }
             if let group = row as? NSStackView, group.views.contains(where:{ $0 is NSButton && $0.frame.width < $0.fittingSize.width - 1 }) { return false }
         }
+        // Render only this offscreen test window. Never capture the desktop.
+        if let folder = ProcessInfo.processInfo.environment["TRACE_VISUAL_DIR"] {
+            do { try FileManager.default.createDirectory(atPath:folder,withIntermediateDirectories:true) }
+            catch { print("Could not create the settings preview folder."); return false }
+            state.stringValue = "Helper ready · check Excel"
+            message.stringValue = "In Excel, press Control+Q for precedents or Control+Shift+Q for dependents. Under Open traces in, choose Right pane or Floating window."
+            loginState.stringValue = "Formula Trace starts quietly when you sign in. If the icon is hidden, reopen Formula Trace from your Applications folder."
+            login.state = .on
+            for style in [NSAppearance.Name.aqua, .darkAqua] {
+                panel.appearance = NSAppearance(named:style)
+                guard let frame = panel.contentView?.superview else { return false }
+                frame.layoutSubtreeIfNeeded()
+                guard let image = frame.bitmapImageRepForCachingDisplay(in:frame.bounds) else { return false }
+                frame.cacheDisplay(in:frame.bounds,to:image)
+                // The offscreen title bar has no desktop behind it. Use the
+                // system window color for the rendering's background.
+                guard let context = NSGraphicsContext(bitmapImageRep:image) else { return false }
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = context
+                view.effectiveAppearance.performAsCurrentDrawingAppearance {
+                    NSColor.windowBackgroundColor.setFill()
+                    NSRect(x:0,y:0,width:image.pixelsWide,height:image.pixelsHigh).fill(using:.destinationOver)
+                }
+                NSGraphicsContext.restoreGraphicsState()
+                let name = style == .aqua ? "settings-light.png" : "settings-dark.png"
+                let file = URL(fileURLWithPath:folder).appendingPathComponent(name)
+                guard let png = image.representation(using:.png,properties:[:]),
+                      (try? png.write(to:file,options:.atomic)) != nil else { return false }
+            }
+        }
         return true
     }
     #endif
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        statusItem = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
-        statusItem.button?.image = NSImage(systemSymbolName:"function",accessibilityDescription:"Formula Trace")
+    private func updateIcon() {
+        guard let button = statusItem?.button else { return }
+        button.image = NSImage(systemSymbolName:showWarning ? "exclamationmark.triangle" : "function",
+                               accessibilityDescription:showWarning ? "Formula Trace needs attention" : "Formula Trace")
+        button.toolTip = "Formula Trace · "+state.stringValue
+    }
+
+    private func showIcon(_ visible: Bool) {
+        if let statusItem {
+            statusItem.isVisible = visible
+            return
+        }
+        // On login with Excel closed, don't create even a momentary icon.
+        guard visible else { return }
+        let item = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
+        statusItem = item
+        updateIcon()
         let menu = NSMenu()
         let show = menu.addItem(withTitle:"Formula Trace…",action:#selector(showWindow),keyEquivalent:"")
         show.target = self
         menu.addItem(.separator())
         menu.addItem(withTitle:"Quit Formula Trace",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
-        statusItem.menu = menu
+        item.menu = menu
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
         buildPanel()
+        menuBarIcon.start()
         refreshLogin(initial:true)
         if hasReceipt() {
             begin("start")
@@ -165,7 +339,7 @@ private final class Launcher: NSObject, NSApplicationDelegate {
     private func update(_ title:String,_ details:String) {
         state.stringValue = title
         message.stringValue = details
-        statusItem.button?.toolTip = "Formula Trace · "+title
+        statusItem?.button?.toolTip = "Formula Trace · "+title
         primary.title = ready ? "Open sample in Excel" : (needsKeyAccess ? "Authorize saved key…" : (hasReceipt() ? "Retry setup" : "Set up for Excel"))
         primary.isEnabled = !working
         connection.isEnabled = ready && !working
@@ -182,9 +356,9 @@ private final class Launcher: NSObject, NSApplicationDelegate {
         if failed || status == .requiresApproval {
             loginState.stringValue = "Automatic startup needs attention. Check Login Items in System Settings. You can also open Formula Trace from your Applications folder."
         } else if status == .enabled {
-            loginState.stringValue = "Formula Trace starts quietly when you sign in. Close this window to keep it available in Excel. Use the ƒ menu to quit."
+            loginState.stringValue = "Formula Trace starts quietly when you sign in. If the icon is hidden, reopen Formula Trace from your Applications folder."
         } else if !hasReceipt() {
-            loginState.stringValue = "With this option selected, the helper starts in the menu bar when you sign in. You can change this later."
+            loginState.stringValue = "With this option selected, the helper starts quietly when you sign in. Hiding the icon keeps the helper running."
         } else {
             loginState.stringValue = "Automatic startup is off. Open Formula Trace from your Applications folder once per session. Closing this window keeps it running."
         }
@@ -340,12 +514,22 @@ private final class Launcher: NSObject, NSApplicationDelegate {
 
     private func receive(_ event:HelperMessage,_ child:LocalHelper) {
         guard helper === child else { return }
+        if event.event == "tint" {
+            guard ready && !quitting, let token=event.token, token.utf8.count<=20,
+                  let value=event.value, value.utf8.count<=4096,
+                  let frame=try? JSONDecoder().decode(TintFrame.self,from:Data(value.utf8)) else { return }
+            let shown=shading.display(frame)
+            child.tintResult(token,visible:shown)
+            return
+        }
         if event.event == "panel" {
             guard ready && !quitting, let token=event.token, token.utf8.count==32 else { return }
             if event.action == "open" {
                 explorer?.close()
                 if panel.attachedSheet == nil { panel.orderOut(nil) }
-                explorer=FloatingExplorer(token:token,root:resources) { [weak child] value in child?.panelAction(token,value) }
+                explorer=FloatingExplorer(token:token,root:resources,clearShading:{ [weak self] in
+                    self?.shading.clear()
+                }) { [weak child] value in child?.panelAction(token,value) }
                 explorer?.open()
             } else if let current=explorer, current.token==token {
                 if event.action == "close" { current.close(); explorer=nil }
@@ -358,7 +542,7 @@ private final class Launcher: NSObject, NSApplicationDelegate {
         if quitting { child.stop(); return }
         ready = true
         needsKeyAccess = false
-        statusItem.button?.image = NSImage(systemSymbolName:"function",accessibilityDescription:"Formula Trace")
+        showWarning = false
         working = false
         if child.mode == "setup" && requestedLogin { setLogin(true) } else { refreshLogin() }
         certificate.stringValue = "HTTPS · localhost only · Expires "+(event.expires ?? "soon")+" (UTC)"
@@ -374,6 +558,7 @@ private final class Launcher: NSObject, NSApplicationDelegate {
 
     private func ended(_ child:LocalHelper,_ ok:Bool) {
         guard helper === child else { return }
+        shading.clear()
         explorer?.close()
         explorer=nil
         helper = nil
@@ -386,6 +571,7 @@ private final class Launcher: NSObject, NSApplicationDelegate {
             return
         }
         if ok && result?.event == "removed" {
+            showWarning = false
             refreshLogin()
             certificate.stringValue = "Managed certificate and key removed."
             var text = "Quit Formula Trace and move the app to the Trash."
@@ -411,14 +597,15 @@ private final class Launcher: NSObject, NSApplicationDelegate {
         default: text = "The helper stopped or could not start. Check local permissions and your organization’s policy, then retry."
         }
         update(needsKeyAccess ? "Saved key needs your approval" : "Needs attention",text)
+        showWarning = true
         if child.mode != "start" { showWindow() }
-        else { statusItem.button?.image = NSImage(systemSymbolName:"exclamationmark.triangle",accessibilityDescription:"Formula Trace needs attention") }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender:NSApplication) -> NSApplication.TerminateReply {
         guard let helper else { return .terminateNow }
         quitting = true
+        shading.clear()
         if ready || next != nil { helper.stop() }
         return .terminateLater
     }
