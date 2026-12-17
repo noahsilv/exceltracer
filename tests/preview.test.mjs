@@ -647,6 +647,11 @@ test('a delayed Mac preview reply cannot rearm a closed trace or clear its repla
   globalThis.location={protocol:'https:',hostname:'localhost'};
   book.autoSave=true;
   const pending=new Set(),sent=[],expired=[];
+  // Keep the wall clock and the fake timer queue in sync. A real clock
+  // can advance between creating the lease and awaiting the claim.
+  let now=10000;
+  const claimTime=7;
+  t.mock.method(Date,'now',()=>now);
   t.mock.method(globalThis,'setTimeout',(fn,ms)=>{
     const timer={fn,ms};pending.add(timer);return timer;
   });
@@ -655,6 +660,7 @@ test('a delayed Mac preview reply cannot rearm a closed trace or clear its repla
   t.mock.method(globalThis,'fetch',async(url,request)=>{
     const data=JSON.parse(request.body);
     sent.push(data);
+    if (data.claim) now+=claimTime;
     if (data.claim || !data.areas.length) return {status:200};
     return new Promise(resolve=>{respond=resolve;});
   });
@@ -664,6 +670,7 @@ test('a delayed Mac preview reply cannot rearm a closed trace or clear its repla
     const matches=[...pending].filter(t=>t.ms===ms);
     assert.equal(matches.length,1);
     pending.delete(matches[0]);
+    now+=ms;
     return matches[0].fn();
   };
   book.selection='B2';
@@ -689,7 +696,7 @@ test('a delayed Mac preview reply cannot rearm a closed trace or clear its repla
   assert.deepEqual(sent.at(-1).areas,[]);
   assert.equal(sent.at(-1).token,sent[3].token);
   assert.equal(await colors.show(ref('D8'),ref('B2'),'inputs'),'');
-  fire(lifetime);
+  fire(lifetime-claimTime);
   await expired.shift()();
   assert.equal(colors.active,false);
   assert.equal(colors.enabled,true);
