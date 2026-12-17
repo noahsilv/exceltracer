@@ -34,19 +34,33 @@ export function expression(formula) {
                 }
                 continue;
             }
+            // A table header can contain apostrophes, quotes, commas, braces
+            // and operators. Within brackets a single quote escapes a special
+            // character rather than opening a quoted worksheet name.
+            if (bracket) {
+                if (ch === "'" && /[\[\]'#@]/.test(formula[i + 1]))
+                    i++;
+                else if (ch === '[')
+                    bracket++;
+                else if (ch === ']')
+                    bracket--;
+                continue;
+            }
             if (ch === '"' || ch === "'") {
                 quote = ch;
                 continue;
             }
-            if (ch === '[')
+            if (ch === '[') {
                 bracket++;
+                continue;
+            }
             if (ch === ']')
-                bracket--;
+                return leaf;
             if (ch === '{')
                 braces++;
             if (ch === '}')
                 braces--;
-            if (bracket || braces)
+            if (braces)
                 continue;
             if (ch === '(') {
                 if (paren++ === 0 && open < 0)
@@ -62,6 +76,14 @@ export function expression(formula) {
                 commas.push(i);
             if (paren !== 0)
                 continue;
+            // Do not split a literal Excel error at the slash within it.
+            if (ch === '#') {
+                const token = /^#(?:DIV\/0!|N\/A)/i.exec(formula.slice(i, i + 7))?.[0];
+                if (token) {
+                    i += token.length - 1;
+                    continue;
+                }
+            }
             const op = /^(<>|<=|>=|[=<>&+*/^-])/.exec(formula.slice(i, i + 2))?.[0];
             if (!op)
                 continue;
@@ -70,7 +92,7 @@ export function expression(formula) {
                 while (previous >= lo && /\s/.test(formula[previous]))
                     previous--;
                 if (previous < lo || /[=(,+*/^<>&-]/.test(formula[previous]) ||
-                    (/[Ee]/.test(formula[i - 1]) && /(?:^|[^\w.])\d+(?:\.\d*)?E$/i.test(formula.slice(lo, i))))
+                    (/[Ee]/.test(formula[i - 1]) && /(?:^|[^\w.])(?:\d+(?:\.\d*)?|\.\d+)E$/i.test(formula.slice(lo, i))))
                     continue;
             }
             const p = /^[<>=]/.test(op) ? 1 : op === '&' ? 2 : /[+-]/.test(op) ? 3 : /[*\/]/.test(op) ? 4 : 5;

@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import ServiceManagement
 
 private let resources = Bundle.main.resourceURL!
@@ -29,7 +30,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSToolbarDelegate
     private lazy var menuBarIcon = MenuBarIcon { [weak self] visible in self?.showIcon(visible) }
     private var helper: LocalHelper?
     private var explorer: FloatingExplorer?
-    private lazy var shading=TraceShading(traceVisible:{ [weak self] in self?.explorer?.showsTrace == true })
+    private lazy var shading=LocalCellPreview(traceVisible:{ [weak self] in self?.explorer?.showsTrace == true })
+    private let previewAccess=NSButton(title:"Enable local colors…",target:nil,action:#selector(allowLocalColors))
     private var ready = false
     private var working = false
     private var quitting = false
@@ -136,6 +138,9 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSToolbarDelegate
         let settings = NSButton(title:"Login Items…",target:self,action:#selector(openSettings))
         stack.addArrangedSubview(NSStackView(views:[login,settings]))
         stack.addArrangedSubview(NSStackView(views:[label("Menu bar icon"),menuBarIcon.picker]))
+        previewAccess.target=self
+        previewAccess.toolTip="Use Excel’s visible row and column headers to shade cells on this Mac without adding rules to AutoSaved files."
+        stack.addArrangedSubview(NSStackView(views:[label("AutoSave highlighting"),previewAccess]))
         loginState.textColor = .secondaryLabelColor
         paragraph(loginState,height:34)
         certificate.font = .systemFont(ofSize:12)
@@ -326,10 +331,27 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSToolbarDelegate
 
     @objc private func showWindow() {
         if hasReceipt() { refreshLogin() }
+        refreshAccess()
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps:true)
     }
 
+    private func refreshAccess() {
+        let ready=AXIsProcessTrusted()
+        previewAccess.title=ready ? "Accessibility enabled" : "Enable local colors…"
+        previewAccess.isEnabled = !ready
+        if ready { previewAccess.toolTip="Local colors use visible Excel headers. Last preview: "+shading.status }
+    }
+    func applicationDidBecomeActive(_ notification: Notification) { refreshAccess() }
+
+    // Access is requested only from this native button. A website, the
+    // Office add-in and automatic startup cannot trigger a system prompt.
+    @objc private func allowLocalColors() {
+        guard !AXIsProcessTrusted() else { refreshAccess();return }
+        let options=[kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String:true] as CFDictionary
+        _=AXIsProcessTrustedWithOptions(options)
+        refreshAccess()
+    }
     private func setupText() {
         update("Set up once for this account",
             "The helper serves Excel on this Mac at https://localhost:3000. Setup adds a one-year, localhost-only certificate to your login Keychain and tries to add Formula Trace to Excel. Approve only if permitted.")
@@ -517,9 +539,12 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSToolbarDelegate
         if event.event == "tint" {
             guard ready && !quitting, let token=event.token, token.utf8.count<=20,
                   let value=event.value, value.utf8.count<=4096,
-                  let frame=try? JSONDecoder().decode(TintFrame.self,from:Data(value.utf8)) else { return }
-            let shown=shading.display(frame)
-            child.tintResult(token,visible:shown)
+                  let frame=try? JSONDecoder().decode(CellPreviewRequest.self,from:Data(value.utf8)) else { return }
+            let previous=shading.status
+            shading.display(frame) { [weak self,weak child] result in
+                child?.tintResult(token,status:result)
+                if previous != self?.shading.status { self?.refreshAccess() }
+            }
             return
         }
         if event.event == "panel" {

@@ -1,13 +1,16 @@
 import { TraceWindow, type WindowAction } from './floating.js';
-import { canSelectAreas, hasTraceChildren, inspect, loadReferenceValues, selectReference, sheetHighlight, stillSelected,
+import { canSelectAreas, hasTraceChildren, inspect, loadReferenceValues, revealOpening, selectReference, sheetHighlight, stillSelected,
   type Mode, type CellRef, type Highlight } from './excel.js';
 import { Navigator } from './navigation.js';
-import { CellTint } from './tint.js';
+import { ExcelColors, localMac } from './tint.js';
+import { checkGrid } from './grid-check.js';
+import { TraceVisibility } from './preview.js';
 import { toggleMap, palette, readColors, type Kind } from './map.js';
 import { TraceOutline, type TreeRow, type VisibleRow, type Branch } from './rows.js';
 
 interface View {outline:TraceOutline; selected:TreeRow}
 const nav = new Navigator<View>(inspect);
+const visibility=new TraceVisibility();
 const byId = (id:string) => document.getElementById(id)!;
 const button = (id:string) => byId(id) as HTMLButtonElement;
 let tree: TreeRow | undefined;
@@ -26,7 +29,33 @@ type Shortcut=Mode|'map';
 let focusTicket=0;
 let returnShortcut:string|null='Ctrl+Alt+B';
 let lastKey:{mode:Shortcut;route:'office'|'pane';at:number}|undefined;
-let tint:CellTint | undefined;
+let colorNote='';
+const autoColorKey='formulaTrace.autoColors';
+const localColorKey='formulaTrace.preferLocalColors';
+const autoColor=()=>byId('auto-color') as HTMLInputElement;
+const localColor=()=>byId('local-color') as HTMLInputElement;
+function colorPreference() {
+  try { return localStorage.getItem(autoColorKey)!=='off'; }
+  catch { return autoColor().checked; }
+}
+function readLocalPreference() {
+  const box=localColor();
+  try { box.checked=localStorage.getItem(localColorKey)==='on'; }
+  catch { /* Use this window's value if storage is unavailable. */ }
+  tint.localOnly=localMac() && box.checked;
+}
+// A real trace request may come from a hidden Office runtime. Loading the
+// runtime itself, or restoring the grid after Escape, must never add a rule.
+function beginTraceColors(requested:boolean) {
+  autoColor().checked=colorPreference();
+  readLocalPreference();
+  tint.enabled=requested && autoColor().checked;
+}
+const tint=new ExcelColors(clear=>void queue(async()=>{
+  await clear();
+  tintSelection();
+  showTraceCount();
+}),()=>resumePaneColors());
 const colors = readColors();
 let pending = Promise.resolve();
 let waiting = 0;
@@ -43,7 +72,7 @@ let sidebarHidden=false;
 const traceWindow = new TraceWindow(windowCommand,()=>{
   if (movingView || closing || !openedAt) return;
   closing=true;
-  tint?.clear();
+  tintSelection();
   void queue(()=>close(true,true)).finally(()=>{closing=false;});
 });
 function floating() { return movingView || traceWindow.active; }
@@ -94,16 +123,46 @@ function syncWindow() {
   });
   if (!sent) void queue(()=>showSidebar(true));
 }
+// Switching views resizes the worksheet. AppKit also clears the old tint
+// when the floating window closes. Discard the old coordinates first and
+// recheck the selection in the new view. Leave Excel's own rules alone.
+async function resumeViewColors() {
+  if (closing || panelHidden || !previewed || !tint.enabled || tint.active || !localMac()) return;
+  await markCells();
+  showTraceCount();
+}
+function resumePaneColors() {
+  const ref=previewed;
+  // The desktop panel runs from a deliberately hidden task pane. A late
+  // Excel grid may arrive after the last focus event, in either view.
+  const visible=()=>!movingView && !panelHidden && (traceWindow.active ?
+    traceWindow.native && traceWindow.ready : paneShown && !sidebarHidden && !document.hidden);
+  if (!ref || !openedAt || closing || !visible() ||
+      !(tint.onMac || tint.pendingMac || tint.pausedMac)) return;
+  // Queue behind any preceding hide event. ExcelColors only resumes the
+  // exact local frame with an unchanged worksheet and range.
+  void queue(async()=>{
+    if (ref!==previewed || !openedAt || closing || !visible() ||
+        !tint.pausedMac || manualGridSelection) return;
+    const note=await tint.resume(ref,currentBranch()?.root.ref,nav.mode);
+    if (note===undefined) return;
+    colorNote=note;
+    tintSelection();
+    showTraceCount();
+  },traceWindow.native);
+}
 async function showSidebar(failed=false) {
   resetDisclosures();
   movingView=true;
   focusTicket++;
   try {
+    if (tint.onMac) await tint.clear();
     traceWindow.close();
     traceWindow.remember(false);
     await Office.addin.showAsTaskpane();
     sidebarHidden=false;
     paneShown=true;
+    await resumeViewColors();
     if (failed) byId('status').textContent='Excel couldn’t open a floating window. You can keep tracing in the right pane.';
   } finally { movingView=false; }
   const active=byId('rows').querySelector<HTMLTableRowElement>('tr[aria-current=true]');
@@ -118,6 +177,8 @@ async function showWindow() {
   focusTicket++;
   let ok=false;
   try {
+    // Opening directly from the grid keeps the same viewport.
+    if (tint.onMac && paneShown && !sidebarHidden) await tint.clear();
     // Hiding a task pane after displayDialogAsync hands keyboard focus back
     // to the grid on Mac. Hide first, then let Excel activate the new window.
     if (!sidebarHidden) {
@@ -128,6 +189,7 @@ async function showWindow() {
     if (ok && traceWindow.ready && !closing) {
       paneShown=true;
       traceWindow.remember(true);
+      await resumeViewColors();
       tintSelection();
     } else ok=false;
   } finally { movingView=false; }
@@ -155,19 +217,23 @@ function windowCommand(item:WindowAction) {
   if (action==='pause-tint' && traceWindow.native) {
     panelHidden=true;
     stopDisclosures();
-    tint?.clear();
+    tintSelection();
+    if (tint.active) void queue(async()=>{await tint.clear();showTraceCount();});
+    else syncWindow();
     return;
   }
   if (action==='resume-tint' && traceWindow.native) {
     panelHidden=false;
     resumeDisclosures();
     tintSelection();
+    if (tint.enabled) void queue(async()=>{await markCells();showTraceCount();});
+    else syncWindow();
     return;
   }
   if (action==='inactive' && traceWindow.native) {
     // The active Excel window changed. Never reactivate the old workbook.
     closing=true;
-    tint?.clear();
+    tintSelection();
     traceWindow.close();
     void queue(async()=>{highlighted=undefined;await close(false,true);}).finally(()=>{closing=false;});
     return;
@@ -184,7 +250,7 @@ function windowCommand(item:WindowAction) {
     return;
   }
   if (action==='tree') { if (!treeSwitch().disabled) treeSwitch().click(); return; }
-  if (['inputs','dependents','back','list','highlight','prev-page','next-page'].includes(action)) {
+  if (['inputs','dependents','back','list','highlight','tint','prev-page','next-page'].includes(action)) {
     const control=button(action);
     if (!control.disabled && !control.hidden) control.click();
     return;
@@ -295,8 +361,41 @@ function revealFormula(node:HTMLElement) {
   node.scrollTop=Math.round(offset/line)*line;
 }
 function tintSelection() {
-  if (openedAt && previewed && !closing && !panelHidden) tint?.show(previewed,currentBranch()?.root.ref);
-  else tint?.clear();
+  const control=button('tint');
+  const shown=openedAt && !closing && !panelHidden && !!previewed;
+  const colored=shown && tint.active;
+  control.disabled=!shown;
+  control.dataset.mode=!shown ? 'off' : colored ? 'colored' : 'selection';
+  control.textContent=!shown ? '' : colored ? 'Clear colors' : 'Color cells';
+  control.setAttribute('aria-pressed',String(!!colored));
+  control.title=colored ? (tint.onMac?'Remove the highlight on this Mac':'Remove this trace’s temporary Excel rules before saving') :
+    'Show the current trace in color. AutoSave uses local colors only.';
+}
+async function markCells() {
+  colorNote='';
+  if (!closing && !panelHidden && openedAt && previewed && tint.enabled) {
+    colorNote=await tint.show(previewed,currentBranch()?.root.ref,nav.mode);
+  }
+  tintSelection();
+}
+async function clearPreview() {
+  colorNote='';
+  try { await tint.clear(); } finally { await visibility.restore(); }
+  tintSelection();
+}
+async function toggleColors() {
+  if (tint.active) {
+    await tint.clear();
+    tint.enabled=false;
+    colorNote='';
+  } else if (previewed && await stillSelected(previewed)) {
+    tint.enabled=true;
+    await markCells();
+  }
+  tintSelection();
+  showTraceCount();
+  const current=byId('rows').querySelector<HTMLTableRowElement>('tr[aria-current=true]');
+  if (current && !floating()) focusRow(current);
 }
 function paintDisclosure(tr:HTMLTableRowElement,entry:VisibleRow) {
   const twist=tr.querySelector<HTMLElement>('.twisty')!;
@@ -504,13 +603,27 @@ async function setTrace(focus=true,prior?:View) {
   tree=outline.root;
   previewed=tree.ref;
   selected=prior?.selected || tree;
+  if (!prior && tree.ref) {
+    if (nav.current.spill) {
+      await visit(tree.ref,async ref=>{
+        if (ref.previewAddress) await selectReference(ref);
+        previewed=ref;
+      });
+    } else if (!nav.canGoBack) await revealOpening(tree.ref);
+  }
   await render(focus);
+  if (!prior && tint.enabled) await markCells();
   showTraceCount();
   if (focus && paneShown && !document.hasFocus()) lostFocus();
 }
 function showTraceCount() {
   const refs=currentBranch()?.references || [];
   const count=refs.length;
+  const empty=nav.mode==='inputs'?'No direct precedents':'No direct dependents';
+  const notice=visibility.active ? visibility.notice : colorNote || visibility.notice ||
+    (tint.onMac ? (count?'Local colors · Only on this Mac':empty+' · Local colors') : '') ||
+    (tint.active?(count?'Temporary colors':empty)+' · Close before saving':'');
+  if (notice) { byId('status').textContent=notice;return; }
   const unit=(nav.mode==='inputs'?'precedent':'dependent')+(refs.some(row=>row.group)?' area':'');
   const shortcut=nav.mode==='inputs'?'Ctrl+Q':'Ctrl+Shift+Q';
   const hint=selected===tree && !button('list').hidden ?
@@ -543,9 +656,12 @@ function describeStep() {
     tr.classList.toggle('highlighted',!!item && isHighlighted(item.row,item.owner));
   });
   if (highlighted) {
-    const {count,sheet,firstOnly}=highlighted;
-    byId('step').textContent=firstOnly ? 'First area only · '+sheet+'!'+highlighted.address :
-      (count===1 ? sheet+'!'+highlighted.address : count+' areas on '+sheet)+' highlighted';
+    const {sheet,firstOnly}=highlighted;
+    // Two links into one spill select a single rectangle in Excel.
+    const area=highlighted.previewAddress || highlighted.address;
+    const count=area.split(',').length;
+    step.textContent=firstOnly ? 'First area only · '+sheet+'!'+area :
+      (count===1 ? sheet+'!'+area : count+' areas on '+sheet)+' highlighted';
     byId('target-formula').textContent='';
     return;
   }
@@ -571,19 +687,21 @@ function describeStep() {
 // Excel remembers each sheet's last selection. Before we leave a preview sheet
 // with a group selected, collapse that group so a later edit affects one cell.
 async function leaveGroup(next?:CellRef,previous=previewed) {
-  const group=highlighted || (selected?.group && previous);
+  const group=highlighted || ((selected?.group || previous?.previewAddress) && previous);
   highlighted=undefined;
-  if (group && group.sheetId!==next?.sheetId && /[:,]/.test(group.address) && await stillSelected(group)) {
+  if (group && group.sheetId!==next?.sheetId && /[:,]/.test(group.previewAddress || group.address) && await stillSelected(group)) {
     await selectReference(group,true);
   }
 }
-function manualSelection() {
+async function manualSelection() {
   stopDisclosures();
   redrawPending=true;
   manualGridSelection=true;
-  tint?.clear();
   highlighted=undefined;
   previewed=undefined;
+  await clearPreview();
+  // A later arrow can resume colors. Keep an explicit Clear colors off.
+  tintSelection();
   showTraceCount();
   describeStep();
   drawFormula();
@@ -619,19 +737,30 @@ function checkFloatingSelection(probe?:number) {
     }
     if (!current() || previewed!==expected) return;
     if (request.probe!==undefined) traceWindow.gridReply(request.probe,true);
-    if (expected && !same) manualSelection();
+    if (expected && !same) await manualSelection();
     if (!traceWindow.native && manualGridSelection) traceWindow.focusDialog();
   },false);
 }
 // Keep a deliberate mouse selection in place until Esc or another command.
 async function selectionChanged() {
   if (traceWindow.ready) { checkFloatingSelection();return; }
-  const group=highlighted;
-  if (!group || closing) return;
+  const expected=highlighted || ((visibility.active || tint.active || tint.pendingMac || tint.pausedMac || previewed?.previewAddress) && previewed);
+  if (!expected || closing) return;
   void queue(async()=>{
-    if (group!==highlighted || await stillSelected(group)) return;
-    manualSelection();
+    if (closing || (expected!==highlighted && expected!==previewed) || await stillSelected(expected)) return;
+    await manualSelection();
   });
+}
+
+async function visit<T>(target:CellRef,action:(grid:CellRef)=>Promise<T>) {
+  await tint.clear();
+  colorNote='';
+  await visibility.prepare(target);
+  try { return await action(visibility.selection(target)); }
+  catch (error) {
+    await clearPreview();
+    throw error;
+  }
 }
 
 async function toggleHighlight() {
@@ -643,12 +772,16 @@ async function toggleHighlight() {
   }
   const group=sheetHighlight(branch.trace,rowTarget(selected) || branch.root.ref,canSelectAreas());
   if (!group) return;
-  tint?.clear();
-  await selectReference(group);
-  manualGridSelection=false;
-  highlighted={...group,branch};
-  previewed=group;
-  byId('status').textContent='H clears the highlight. Esc returns to the source and closes.';
+  await visit(group,async grid=>{
+    await selectReference(grid);
+    manualGridSelection=false;
+    highlighted={...group,...grid,branch};
+    previewed=grid;
+  });
+  await markCells();
+  byId('status').textContent=colorNote || visibility.notice ||
+    (tint.onMac?'Local colors · Only on this Mac':'') ||
+    (tint.active?'Temporary colors · Close before saving':'H clears the highlight. Esc returns to the source and closes.');
   await render(true);
 }
 
@@ -658,15 +791,17 @@ async function preview(row:TreeRow) {
   const returning=manualGridSelection;
   manualGridSelection=false;
   const {branch}=flat[index];
-  tint?.clear();
   byId('target-formula').scrollTop=0;
   byId('target-formula').textContent='';
   const target=rowTarget(row) || branch.root.ref;
   if (target) {
     try {
       await leaveGroup(target);
-      const result=await selectReference(target);
-      previewed=target;
+      const result=await visit(target,async grid=>{
+        const data=await selectReference(grid);
+        previewed=grid;
+        return data;
+      });
       if (row.ref && !row.group && (row!==branch.root || !/[,:]/.test(target.address))) row.value=result.value;
       if (row.ref && !row.group && row!==branch.root && result.formula) {
         byId('target-formula').textContent=(target.address.includes(':')?'First cell: ':'')+result.formula;
@@ -679,7 +814,7 @@ async function preview(row:TreeRow) {
     }
   }
   selected=row;
-  if (previewed) showTraceCount();
+  if (previewed) { await markCells();showTraceCount(); }
   if (index<pageStart || index>=pageStart+pageSize) { await render(true); return; }
   const elements=byId('rows').querySelectorAll('tr');
   flat.slice(pageStart,pageStart+pageSize).forEach(({row:item},i)=>{
@@ -744,7 +879,7 @@ async function drill(row:TreeRow|undefined,mode:Mode) {
     return;
   }
   await leaveGroup(target);
-  await nav.jump(target,mode,outline && {outline,selected:row});
+  await visit(target,()=>nav.jump(target,mode,outline && {outline,selected:row}));
   await setTrace();
 }
 async function shortcut(mode:Mode) {
@@ -770,8 +905,11 @@ function shortcutKey(mode:Shortcut,route:'office'|'pane') {
 }
 async function fromSheet(mode:Mode) {
   if (highlighted && selected && await stillSelected(highlighted)) await preview(selected);
+  await clearPreview();
+  tint.enabled=false;
   await nav.refresh(mode,true);
   openedAt=nav.current && {sheetId:nav.current.sheetId,address:nav.current.address};
+  beginTraceColors(true);
   closedRoot=undefined;
   if (traceWindow.active || (traceWindow.preferred && traceWindow.available)) {
     await setTrace(false);
@@ -809,7 +947,15 @@ async function close(restore:boolean, hostClosed=false) {
   focusTicket++;
   manualGridSelection=false;
   selectionCheck=undefined;
-  tint?.clear();
+  tintSelection();
+  // Enter cannot keep an invisible destination. Check the host's selection
+  // before hiding it, since restoring a sheet can itself move the selection.
+  const temporary=visibility.active;
+  const keepOpening=temporary && !!previewed && (!hostClosed || restore) && await stillSelected(previewed).catch(()=>false);
+  if (keepOpening) restore=true;
+  // Keep the controls available for another Escape if Excel is busy.
+  await clearPreview();
+  tint.enabled=false;
   paneShown=false;
   lastKey=undefined;
   // Only the floating path deliberately hid a pane. Always ask Excel to
@@ -822,12 +968,15 @@ async function close(restore:boolean, hostClosed=false) {
   openedAt=undefined;
   previewed=undefined;
   closedRoot=source;
+  tintSelection();
   try {
     // Esc returns all the way to the opening cell, even after drilling down.
     // For the host X, respect any selection the user made outside the pane.
-    if (restore && source && (!hostClosed || (previous && await stillSelected(previous)))) {
+    if (restore && source && (!hostClosed || keepOpening || (previous && await stillSelected(previous)))) {
       try { await leaveGroup(source,previous); } finally { await selectReference(source); }
-    } else if (!restore && group) {
+    } else if (!restore && !hostClosed && previous?.previewAddress && await stillSelected(previous)) {
+      await selectReference(previous,true);
+    } else if (!restore && group && !temporary) {
       // Enter should never strand the user with an accidental multi-selection.
       const target=selected!==group.branch.root && selected?.ref?.sheetId===group.sheetId ? selected.ref :
         {sheetId:group.sheetId,address:group.address.split(',')[0]};
@@ -854,8 +1003,13 @@ async function close(restore:boolean, hostClosed=false) {
 function dismiss(restore:boolean) {
   if (closing || (!openedAt && !paneShown)) return pending;
   closing=true;
-  tint?.clear();
-  return queue(()=>close(restore)).finally(()=>{closing=false;});
+  tintSelection();
+  return queue(()=>close(restore)).finally(()=>{
+    closing=false;
+    // If Excel refused cleanup, let the user retry with either Clear colors
+    // or Escape. A successful close has already discarded the trace.
+    if (openedAt && (tint.active || visibility.active)) {tintSelection();syncWindow();}
+  });
 }
 
 // Excel can take native keyboard focus when selecting a worksheet cell.
@@ -875,7 +1029,7 @@ function lostFocus() {
     if (!active()) return;
     const row=byId('rows').querySelector<HTMLTableRowElement>('tr[aria-current=true]');
     if (row && same!==undefined && (previewed===target || manualGridSelection) && !waiting) {
-      if (!same || !target || manualGridSelection) manualSelection();
+      if (!same || !target || manualGridSelection) await queue(manualSelection);
       focusRow(row);
       if (!active()) return;
       if (Office.context.platform===Office.PlatformType.Mac) {
@@ -885,14 +1039,16 @@ function lostFocus() {
         if (!active()) return;
       }
     }
-    const indicator=byId('tint');
-    indicator.dataset.mode='grid';
-    indicator.title='Return to the source and close from the worksheet';
+    button('tint').dataset.mode='grid';
     const key=Office.context.platform===Office.PlatformType.Mac ? returnShortcut?.replace(/Alt/i,'⌥') : returnShortcut;
-    indicator.textContent=key ? key+' closes' : 'Grid active';
+    if (!tint.active && !visibility.active && !colorNote && !visibility.notice)
+      byId('status').textContent=key ? key+' closes' : 'Grid active';
   },65);
 }
 async function mapSheet() {
+  await tint.clear();
+  tint.enabled=false;
+  tintSelection();
   byId('status').textContent='Checking formula map…';
   try { byId('status').textContent=await toggleMap(colors); }
   catch (error) { if (!floating()) await Office.addin.showAsTaskpane(); throw error; }
@@ -966,15 +1122,42 @@ Office.onReady(async info=>{
       });
     });
   }
-  tint=new CellTint(mode=>{
-    const indicator=byId('tint');
-    if (indicator.dataset.mode===mode) return;
-    indicator.dataset.mode=mode;
-    indicator.title=mode==='paused'?'Bring Excel to the front and focus the explorer to see cell colors.':'';
-    indicator.textContent=mode==='colored'?'Cell color on':mode==='starting'?'Starting cell color…':
-      mode==='paused'?'Color paused':mode==='selection'?'Excel selection only':'';
-    if (!waiting) syncWindow(); else redrawPending=true;
-  },floating);
+  button('tint').onclick=()=>void queue(toggleColors);
+  byId('local-color-option').hidden=!localMac();
+  button('check-grid').onclick=()=>void queue(async()=>{
+    byId('grid-detail').textContent=await checkGrid();
+    if (tint.pausedMac) resumePaneColors();
+  },false);
+  byId('trace-colors').addEventListener('toggle',()=>{
+    if (!(byId('trace-colors') as HTMLDetailsElement).open) byId('grid-detail').textContent='';
+  });
+  readLocalPreference();
+  localColor().onchange=()=>{
+    const local=localColor().checked;
+    try { localStorage.setItem(localColorKey,local?'on':'off'); }
+    catch { /* The setting is still in effect for this workbook. */ }
+    void queue(async()=>{
+      tint.localOnly=local;
+      if (!openedAt || closing || !tint.enabled || !previewed) return;
+      await markCells();
+      showTraceCount();
+    });
+  };
+  autoColor().checked=colorPreference();
+  autoColor().onchange=()=>{
+    const enabled=autoColor().checked;
+    try { localStorage.setItem(autoColorKey,enabled?'on':'off'); }
+    catch { /* The checkbox still applies in this workbook's runtime. */ }
+    void queue(async()=>{
+      if (!openedAt || closing) return;
+      tint.enabled=enabled;
+      if (!enabled) { await tint.clear();colorNote=''; }
+      else if (previewed) await markCells();
+      tintSelection();
+      showTraceCount();
+    });
+  };
+  tintSelection();
   const popOut=button('pop-out');
   popOut.disabled=!traceWindow.available;
   if (popOut.disabled) popOut.title='This Excel version does not support two-way Office dialogs.';
@@ -1009,12 +1192,24 @@ Office.onReady(async info=>{
     focusTicket++;
     if (openedAt && !closing) paneShown=true;
     paneDisclosures();
+    resumePaneColors();
     if (openedAt && !closing && document.activeElement?.closest('#rows')) tintSelection();
   });
   document.addEventListener('visibilitychange',()=>{
     if (floating()) return;
-    if (document.hidden) stopDisclosures();
-    else paneDisclosures();
+    if (document.hidden) {
+      stopDisclosures();
+      const ref=previewed;
+      if (ref && !closing) void queue(async()=>{
+        if (closing || floating() || ref!==previewed) return;
+        if (tint.onMac || tint.pendingMac) {
+          try { await tint.suspend(ref); } finally { await visibility.restore(); }
+          tintSelection();
+        } else if (visibility.active || tint.active) await clearPreview();
+        showTraceCount();
+      });
+    }
+    else {paneDisclosures();resumePaneColors();}
   });
   const host=window as Window & {connectTrace?:(fn:(mode:Mode)=>Promise<void>)=>void};
   let receivedTraceCommand=false;
@@ -1108,12 +1303,14 @@ Office.onReady(async info=>{
     // index.html before the module loads. Only the command owns that open.
     const skip=()=>initial && (receivedTraceCommand || (!paneShown && document.hidden));
     if (skip()) return;
+    await clearPreview();
     await nav.refresh('inputs',true);
     if (skip()) return;
     closedRoot=undefined;
     openedAt=nav.current && {sheetId:nav.current.sheetId,address:nav.current.address};
     const visible=()=>paneShown || (!document.hidden && document.hasFocus());
     const preferWindow=traceWindow.preferred && traceWindow.available;
+    beginTraceColors(visible());
     await setTrace(visible() && !preferWindow);
     if (!skip() && visible() && waiting===1 && preferWindow) await showWindow();
   }
@@ -1139,14 +1336,23 @@ Office.onReady(async info=>{
       }
     }).catch(()=>{ /* Host doesn't expose native window close events. */ });
   }
-  window.addEventListener('pagehide',()=>{stopDisclosures();traceWindow.close();tint?.clear();});
+  window.addEventListener('pagehide',()=>{
+    stopDisclosures();traceWindow.close();
+    if (visibility.active || tint.active || tint.pendingMac || tint.pausedMac) void queue(clearPreview);
+  });
   await queue(()=>openFromRibbon(true));
-  // The shared runtime registers once for this workbook. These events do no
-  // work unless a group is being previewed and never write to a worksheet.
+  // Register once per workbook. Only an active reveal owns visibility changes.
   void Excel.run(async ctx=>{
     ctx.workbook.onSelectionChanged.add(selectionChanged);
     ctx.workbook.worksheets.onActivated.add(selectionChanged);
-    ctx.workbook.onActivated.add(selectionChanged);
+    ctx.workbook.onActivated.add(async()=>{await selectionChanged();resumePaneColors();});
+    ctx.workbook.onAutoSaveSettingChanged?.add(async()=>{
+      if (openedAt && !closing) void queue(async()=>{
+        await clearPreview();
+        if (tint.enabled && previewed && !closing) await markCells();
+        tintSelection();showTraceCount();
+      });
+    });
     await ctx.sync();
   }).catch(()=>{ /* Selection still clears natively when the user moves. */ });
 });

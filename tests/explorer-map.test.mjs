@@ -31,6 +31,33 @@ test('tree retains formula spans, nested IF argument roles and quoted punctuatio
   assert.equal(expression('=IF(B2,,3)').children[1].text,'(omitted)');
 });
 
+test('table header escapes retain following arguments and original spans',()=>{
+  for (const field of ["Cost '#","Cost ']", "Owner''s Name","Owner's Name","A'[@B", "C{D", 'A, "quoted"']) {
+    const table="Table1["+field+"]", formula='=SUM('+table+',B1)+B2';
+    const root=expression(formula);
+    assert.equal(root.text,'+',formula);
+    assert.equal(root.children[1].text,'B2');
+    const sum=root.children[0];
+    assert.deepEqual(sum.children.map(arg=>arg.text),[table,'B1']);
+    for (const arg of sum.children) assert.equal(formula.slice(arg.start,arg.end),arg.text);
+  }
+  assert.equal(expression('=SUM(T[bad,B1)+B2').children,undefined);
+});
+
+test('Excel error literals and decimal exponents stay whole without swallowing real operators',()=>{
+  for (const atom of ['#N/A','#DIV/0!','.2E-5','.2e+7']) {
+    const formula='=IFERROR('+atom+',A1)/B2';
+    const root=expression(formula);
+    assert.equal(root.text,'/');
+    const first=root.children[0].children[0];
+    assert.equal(first.text,atom);
+    assert.equal(formula.slice(first.start,first.end),atom);
+    assert.equal(first.children,undefined);
+  }
+  assert.equal(expression('=A1#/B1').text,'/');
+  assert.equal(expression('=NameE-2').text,'-');
+});
+
 test('a long formula keeps every original reference span and no duplicate fallback rows',()=>{
   const names=Array.from({length:1200},(_,i)=>'A'+(i+1));
   const formula='='+names.join('+');
@@ -315,6 +342,26 @@ test('bulk toggle reopens a previously traced cell within a range',()=>{
   assert.equal(outline.visible(false).length,2);
   outline.toggleAll(false);
   assert.deepEqual(outline.visible(false).map(e=>e.row.title),['D2','B1:B2','B1','C7','B2']);
+});
+
+test('Map clears interleaved rules bottom up when Excel renumbers their priorities', async t=>{
+  const old=globalThis.Excel;
+  t.after(()=>{globalThis.Excel=old;});
+  const marker='="FormulaTrace.Map.030c881e"="FormulaTrace.Map.030c881e"';
+  const remaining=['=A1>0',marker,'=A1>3',marker,'=A1>5',marker,'=A1>7'];
+  const deleted=[];
+  const formats={
+    load(properties){assert.match(properties,/priority/);},
+    get items(){
+      return remaining.map((formula,priority)=>({type:'Custom',priority,
+        custom:{rule:{formula,load(){}}},delete(){deleted.push(remaining.splice(priority,1)[0]);}}));
+    }
+  };
+  const sheet={name:'Test',load(){},getRange:()=>({conditionalFormats:formats})};
+  globalThis.Excel={run:fn=>fn({workbook:{worksheets:{getActiveWorksheet:()=>sheet}},sync:async()=>{}})};
+  assert.match(await toggleMap(),/removed/);
+  assert.deepEqual(deleted,[marker,marker,marker]);
+  assert.deepEqual(remaining,['=A1>0','=A1>3','=A1>5','=A1>7']);
 });
 
 test('two toggles remove only our rules and skip disabled colors', async()=>{

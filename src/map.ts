@@ -44,12 +44,16 @@ function column(index: number) {
 }
 async function removeMap(sheet: Excel.Worksheet, ctx: Excel.RequestContext) {
   const formats = sheet.getRange().conditionalFormats;
-  formats.load('items/type');
+  formats.load('items/type,items/priority');
   await ctx.sync();
   const custom = formats.items.filter(item => item.type === 'Custom');
   for (const format of custom) format.custom.rule.load('formula');
   await ctx.sync();
   const ours = custom.filter(format => format.custom.rule.formula.replace(/^=?/, '=') === marker);
+  // On Excel for Mac a conditional format handle can refer to its
+  // priority. Removing priority 1 first can shift another rule into
+  // priority 2. Removing from the bottom leaves all lower IDs intact.
+  ours.sort((a,b)=>b.priority-a.priority);
   for (const format of ours) format.delete();
   if (ours.length) await ctx.sync();
   return ours.length;

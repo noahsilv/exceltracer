@@ -4,6 +4,95 @@ The synthetic workbook was tested in Microsoft Excel for Mac 16.115.3. After cho
 
 ## Evidence and release checks
 
+### 0.3.8 release checks
+
+Run `python3 tests/make-preview-fixture.py` to make a disposable copy in `.trace-checks`. It uses only the repository’s synthetic Mac sample. The active cell is Summary!R35 at 75% zoom with frozen rows and columns and a scrolled viewport.
+
+1. Start **Explore Formula**. Check that the pink starting cell stays in view. Preview M33 and N34. Each should select exactly M33:N35. Press Enter from N34 to land on N34, then return to R35 for the following tests.
+2. Check the automatic pink source and blue reference, then preview P28:Q29. Exactly four cells should turn blue, and M33 should have its original pink fill. Choose **Clear colors** and verify the original fills, borders and conditional formatting. Repeat with dependents in green.
+3. Preview T36:U38. Verify that rows 36–38 and columns T–U appear. Move up and check that both groups collapse. Repeat with Escape and with a click in a visible cell.
+4. Follow Cash Flow!B4. The hidden sheet should appear, then disappear when moving to Debt!B4. Escape should return to Summary!R35. Check the original formatting.
+5. Repeat in the floating window. In one disposable sample, save only after closing the trace. Check the XML for original rules, formatting and hidden state, and no preview rule. Leave other workbooks untouched.
+
+The 0.3.7 baseline on this sample displayed **Excel selection only** at R35, M33, N34, P28:Q29 and T36:U38. Excel moved the name box to T36 while the outline details stayed collapsed. The automated Office host covers selection changes, protected and filtered cases, rollback after a partial failure, restoring a hidden sheet, Escape, worksheet clicks, and native host close. Keep these results separate from live add-in checks.
+
+After saving the disposable copy in Excel, run `python3 tests/check-preview-fixture.py "<generated path>"`. The checker only accepts the sample filename pattern under `.trace-checks`. It rejects any remaining preview tag anywhere in the workbook XML, checks the two original conditional formats and their order, and checks the five bold pink cells, blue borders, spill reference, source value, outlines and hidden sheet.
+
+On desktop Excel for Mac, the 0.3.8 right-pane test followed M33 → N34 → P28:Q29, toggled colors, opened T36:U38, and followed the hidden Cash Flow sheet to Debt. Escape returned to R35. A second pass used Control+Q and H to select 16 cells across three rectangles, then selected P31 manually and pressed Escape. The saved file passed the XML checker after both passes. An earlier candidate left a blue rule on the spill. Excel's conditional format IDs represent collection priorities and can change. The repair checks a fresh collection for the unique formula tag after each deletion.
+
+#### Automatic colors on a new workbook
+
+Run `python3 -B tests/make-preview-fixture.py --blank-links` for step 2. After exiting the trace, save only this disposable sample, then run `python3 -B tests/check-preview-fixture.py --blank-links "PATH"` with the path printed by the generator. This checks that the formula, empty references and original formatting survived the round trip.
+
+1. Create a new disposable blank workbook in desktop Excel with AutoSave off. Press **Control+Q** on the empty A1. The source alone should be pink and Excel should report no direct precedents. No click on the color control should be needed. Use **Escape** and confirm that A1 is unshaded.
+2. In a disposable sample with `=D4+F7+SUM(H4:J5)` in B2, leave the eight referenced cells empty. Press **Control+Q** and navigate from the pink source to the two blue single cells and the six-cell blue block. Press **Enter** on D4, then **Control+Shift+Q** and **Down**. B2 should be green. Press **Escape** to return to D4.
+3. **Clear colors** pauses the current trace. The next trace should start with colors on. Uncheck **Trace colors → Color cells automatically** and verify the next trace opens without a rule. Re-enable the checkbox and leave the sample at its opening selection.
+4. Check that a hidden, preloaded add-in does not change the worksheet. Check that AutoSave, read-only and protected workbooks get no added rule. Verify no tagged rules remain after closing the trace.
+
+In the signed 0.3.8 automatic-color build, the first Control+Q on a new, empty workbook shaded A1 pink. Escape cleared A1. Control+Shift+Q reported no direct dependents and also shaded A1. Clearing only paused the current trace. Turning off the checkbox kept the next trace unshaded, and re-enabling it restored the color. On the blank-link sample, desktop Excel showed blue for the six-cell block, pink for D4 and green for its dependent B2. The resaved file passed the blank-link XML check.
+
+#### AutoSave and local Mac colors
+
+Run the simulated Office host with AutoSave on. For desktop verification, open a fresh local disposable sample. Without Accessibility approval, check for Excel selection only. With approval, choose **Trace colors → Prefer local colors on this Mac even with AutoSave off**. This exercises the same Mac color renderer as AutoSave. In a local workbook, hidden ranges can still be revealed. Leave AutoSave unchanged throughout. Return the setting to its previous state when finished.
+
+Open another fresh sample with the floating view selected. Record the available header count before the very first shortcut. Avoid scrolling, resizing or opening a pane to warm up the grid. Check that the first preview is visible, move to an array, switch apps, return, click a different cell and navigate again. Verify the underlying worksheet after saving the test copy. For real AutoSave, use a separate private synthetic sample and record the synchronization results separately.
+
+1. At 75% zoom on the frozen sheet, press **Control+Q** on R35. Verify that the native translucent pink rectangle fits the source. Excel already shows a pink fill on the source in this fixture, so verify the overlay independently of the worksheet.
+2. Use **Down** and **Right** to expand Links. Check F8:H11, J8:M11 and P28:Q29. In those three blocks each visible cell measures 50 × 11 points, so the three rectangles should measure 150 × 44, 200 × 44 and 100 × 22 points.
+3. Trace M33 and N34 individually. Excel can write `M33#` in the Name Box for either selection. Both previews must cover M33:N35. Test AA8 and AD17, the legacy array and the large block. A rectangle must stop at the visible worksheet edge.
+4. Move between visible and hidden-sheet references. Check that the old color disappears on a grid click, a workbook switch and **Escape**. Confirm Escape returns to R35 and restores the hidden sheet and groups. Use **Control+Shift+Q** from a precedent to check the green dependent.
+5. Turn off the local test checkbox and close the trace. Save **only the disposable sample** and run the file checker. There should be no preview rules, and all original formatting and values must match.
+
+**Observed in the signed 0.3.8 Mac preview.** The desktop test used the right pane and a local disposable `--overlap` workbook with the local display selected. Excel and the native highlight were captured separately. The source was pink, references were blue and the single dependent of Debt!B4 was green. Both M33 and N34 produced a 100 × 33 point rectangle. Both the 160-cell spill and the 320-cell block stopped above the tabs after fixing the final partly visible row. Escape restored the collapsed group and returned to R35.
+
+After the trace closed, desktop Excel saved the disposable copy. The file checker verified all 512 extra cells, including the 262 shaded ones, all nine original conditional rules, borders, spill, hidden worksheet and row and column outlines. There were no tagged preview rules. The helper’s window does not appear in the workbook.
+
+On a second, fresh `--blank-links` fixture, desktop Excel displayed local colors for B2, D4, F7 and H4:J5 in the right pane. With the floating window open, Down reached the same eight empty cells. Saving the disposable workbook during the local preview recorded only H4:J5 as the selection. The XML checker found the original formula, empty cells, no added styles or conditional formatting on those cells, and no drawing. After Escape, the saved selection was B2. The right pane and automatic color preference were restored.
+
+When retesting, keep Excel or the floating explorer in front. The helper suppresses its windows over other apps. A background input driver can still move the Excel selection while local colors are suppressed. If Excel initially exposes no row and column headers, the preview waits for verified positions or uses the native selection. Do not infer cell positions from the zoom or the screen size.
+
+The Mac panel test also changes views with an active local preview on Cash Flow!B4. It checks that the previous preview is released, the new view requests fresh coordinates for the same reference, and no formatting API is touched. Switching views after **Clear colors** must leave colors paused.
+
+The signed update passed the same check in Excel for Mac on the blank-link sample. H4:J5 remained selected and the Mac helper reported visible local colors as the grid changed from nine visible columns to fifteen and back to nine. Repeating the switch after **Clear colors** kept shading paused. After Escape, the next Control+Q started with colors enabled. Enter kept D4, Control+Shift+Q found B2, and Escape in the floating window returned from F7 to B2. Saving after the final close left only B2 selected and passed the XML checks.
+
+The [0.3.8 current-user installer](https://github.com/noahsilv/exceltracer/releases/download/v0.3.8/Formula-Trace-0.3.8.pkg) has SHA-256 `c957bf5659a250e5d47aefe55401a1fc6140b0631e280d6900af2b6e9ff8be6c`. Apple accepted the submission. The attached ticket validated and Gatekeeper accepted the package and installed app as Notarized Developer ID. All 97 unit tests passed. The extracted signed build passed both the WebKit and Chromium exercises with simulated Office APIs. The installed executable and signed resources matched the package. The existing localhost certificate and Accessibility approval continued to work.
+
+**Final signed build in desktop Excel.** On three new frozen, scrolled samples at 75% zoom the first launch initially exposed no accessible column headers. The default AutoSave-off preview worked without them. In local-only mode the pane sometimes showed only Excel’s selection until headers became available. The helper reported a 100 × 33 point preview for M33:N35, consistent with Excel’s selection. The floating window reported local colors for R35, the spill and P28:Q29. Down opened T36:U38 and Up returned to P28:Q29. Docking restored local colors in the pane. Escape there returned to R35. With Excel in the background, a separate grid Escape did not return to R35. Control+Option+B did. This check does not establish physical-key behavior while another app has focus.
+
+After restoring the right pane and the default color preferences, Control+Q opened with automatic shading again. All three files passed the saved-workbook checks for original formatting, groups, spill, hidden sheet, opening selection and absence of trace rules.
+
+The simulated Office host exercised 300 AutoSave transitions without formatting writes. The preceding signed 0.3.8 candidate was checked separately in desktop Excel with a private synthetic OneDrive workbook and AutoSave visibly on. The helper reported local colors during the spill preview. The web view retained the original fills during the desktop preview. The desktop capture records Excel separately from the native color window, so it cannot by itself prove pixel alignment.
+
+**OneDrive check.** Generate a sample with `python3 -B tests/make-preview-fixture.py --autosave`. In Excel for the web enter `768492` in I10 during a Mac trace. For a second pass enter `768493` in I11. Save a copy of the synced file under the generated filename in `.trace-checks` and run `python3 -B tests/check-preview-fixture.py --synced "<path>"`. The checker requires I10 and reports I11 separately.
+
+Both edits appeared in desktop Excel after closing and reopening the sample. Neither arrived in the open desktop grid during the observation period, so live coauthoring was unverified. The synced workbook retained the spill, four original fills, seven unfilled cells, fonts, borders, both conditional rules and the existing drawing. No preview rule was present. Excel saved an add-in reference, and the web version showed an add-in availability warning.
+
+#### Array and shading stress test
+
+Run `python3 -B tests/make-preview-fixture.py --stress` to generate a formula with twelve references and five existing conditional formats. Use `--overlap` instead to add a cell-value rule, data bars, a color scale and a three-arrow icon set. Run `python3 -B tests/check-preview-fixture.py "<generated path>"` before opening the disposable copy and again after closing the trace and saving it in Excel. Keep AutoSave off in the sample.
+
+| Range | Expected behavior |
+| --- | --- |
+| F8:H11 | All 12 dark cells start with white bold text. Preview text should be legible. Clearing restores the green background and white text. |
+| J8:M11 | Eight of 16 cells have base fills. Verify patterns, theme colors, custom number formats, the stop-if-true rule and overlapping conditions after clearing. |
+| M33 and N34 | Both references select the six-cell spill. Enter on N34 keeps that individual cell. |
+| T36:V39 | Hidden rows and columns appear. Leave the range and check the collapsed outline indicators, including the separate group at rows 44–45. |
+| AA8 and AD17 | Both references select AA8:AH27, a 160-cell spill with 80 shaded cells. Check the red conditional text and the color scale after clearing. |
+| Y30:Z31 | The explicit four-cell legacy array range has two shaded cells. Check its array formula and dimensions. |
+| C55:J94 | The 320-cell block has 160 shaded cells. Verify the original colors, data bars and icons after clearing. |
+
+Navigate down and back up across the spills, ranges, hidden worksheet and visible worksheet. Use **Left** to collapse a range before stepping past its children. From the root press **H**. The ten links on Summary cover eight distinct areas because two pairs of links land in the same spills. Toggle **H**, then use **Escape**. Save only the disposable workbook with the trace closed and R35 selected. The XML check compares the rule order, scopes and styles because Excel may renumber priorities and style identifiers on save.
+
+The first five-rule desktop run passed 35 navigation and highlight key presses, including a grouped preview and Escape. The saved sample retained all 512 additional values and their original formats, including 262 shaded cells. No tagged preview rule remained. The exercise identified two presentation issues in the early build. White text was hard to read on light fills and multiple references to the same spill inflated the area count.
+
+The earlier manual-color build of the signed 0.3.8 preview was then tested in desktop Excel with the nine-rule sample. **H** showed eight distinct areas for ten links. Temporary dark text was readable and clearing the preview restored the white text, original fills, red conditional text, data bars, icons and gradient. **Enter** from the spill landed on AD17. **Control+Shift+Q** on AD17 found R35 as its one dependent and previewed it in green. Pressing **Escape** from the originally hidden pink cell U37 returned to R35 with the outline collapsed. Reopening after docking remembered the right pane.
+
+The saved sample passed the XML checker three times, after a workbook switch, after individual hidden-cell navigation and after switching views. All nine rules retained their scopes, order, conditions and appearance. Excel renumbered priority identifiers. The test checks relative priority. A separate validation exercise rejected 13 deliberately damaged in-memory copies, including a stale tag on a different worksheet.
+
+The signed WebKit and Chromium tests covered the floating window’s color control with the simulated Office host. On the desktop, switching views kept the spill selected. Automation exposed the app’s Settings window on the last floating-window pass, so that pass did not verify clicking the color button in the floating window itself.
+
+The automated Office host also exercises 1,200 color transitions, including rejected writes and oversized selections, and 200 cycles of temporary spill, outline and worksheet visibility changes. These are separate from desktop Excel testing.
+
 ### 0.3.7 Native Liquid Glass and signed installer
 
 The floating explorer and Settings use native AppKit glass in the title bar on macOS 26 and later. The Mac tests exercised the toolbar, all four visibility choices, both appearances, solid content backgrounds and the standard fallback. Both executable slices import `NSGlassEffectView`, `NSToolbar` and `NSPopUpButton`. Excel’s web sidebar uses the host’s web view.
@@ -241,6 +330,6 @@ Use a fresh copy of the same sample workbook in Excel. Record the add-in and Exc
 | Range paging | Set Summary!D6 to 6 and fill Debt!H2:H104 with formulas using Summary!$D$6. Trace dependents of D6. Open the range, move to the second page and press Up to cross back. Also try a SUM of Debt!D2:D1002 in Summary!D4. Check the first and last subranges and drill down to individual cells. |
 | Multiple source areas | On Debt select B2, B3 and an unrelated blank cell. Trace dependents. Both B4 and B5 use the inputs. Inspect grouping, include any shared dependent once, and verify Home restores the source areas. |
 | Close and return | From Summary!B2 follow Debt!B4 and preview an input. Escape should close at Summary!B2, including from a pane input. Enter on a reference should close at that reference. Control+Option+B in the grid returns to the source. |
-| Temporary color | On a disposable Mac sample only, add a blue bottom border and a conditional font color rule to the existing pink, bold Map example!E4. Enter `=E4+B4+Debt!B4` in G6. Trace it, press H and check that E4 and B4 are highlighted. Save the copy while previewing, then press Escape. Reopen and inspect E4’s original formatting, rule and value. Check that no formatting rule or shape was created by tracing. |
+| Temporary color | On the disposable sample only, preview an already formatted block. Check **Color cells** and **Clear colors** and repeat with Escape. Save after cleanup and inspect the workbook for the original styles, conditional rule and value. Check that no temporary rule or shape remains. |
 | Manual move | With a reference group highlighted, change sheets manually. Check that the tint clears and closing with Excel’s X respects your new selection. |
 | Map and restore | On Map example compare C4 and D4 (copied formulas) with E4 (hardcoded). Record the categories and colors. Save with the map on, quit, reopen and remove it. E4 should retain its original pink fill and bold type. Repeat on grouped sheets and with pre-existing conditional formats. |

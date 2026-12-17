@@ -119,8 +119,8 @@ final class LocalHelper {
         reply("panel",token,value)
     }
 
-    func tintResult(_ token:String,visible:Bool) {
-        reply("tint",token,visible ? "visible" : "hidden")
+    func tintResult(_ token:String,status:String) {
+        reply("tint",token,status)
     }
 
     private func reply(_ event:String,_ token:String,_ value:String) {

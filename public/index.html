@@ -30,8 +30,20 @@
 <div id="scroll"><table role="treegrid" aria-label="Formula references"><thead><tr><th>Element</th><th>Info</th><th>Value</th><th>Location</th></tr></thead><tbody id="rows"></tbody></table></div>
 <div id="pages" hidden><button id="prev-page">Previous page</button> <button id="next-page">Next page</button></div>
 <code id="target-formula" tabindex="0" aria-label="Selected reference formula"></code>
-<footer><span id="tint" role="status"></span><button id="back" disabled>Back</button><button id="close" aria-keyshortcuts="Escape" title="Return to the original selection and close">Close (Esc)</button></footer>
+<footer><button id="tint" aria-pressed="false" disabled>Color cells</button><button id="back" disabled>Back</button><button id="close" aria-keyshortcuts="Escape" title="Return to the original selection and close">Close (Esc)</button></footer>
 <p id="status" role="status">Connecting to Excel…</p>
+<details id="trace-colors">
+  <summary>Trace colors</summary>
+  <label><input id="auto-color" type="checkbox" checked> Color cells automatically</label>
+  <p>Pink marks the source, blue shows precedents and green shows dependents. Clear colors pauses shading for this trace. Turn off automatic color to start future traces with Excel selection alone.</p>
+  <div id="local-color-option" hidden>
+    <label><input id="local-color" type="checkbox"> Prefer local colors on this Mac even with AutoSave off</label>
+    <button id="check-grid" type="button" title="Check Excel’s layout on this Mac without reading cell values">Check grid</button>
+    <p id="grid-detail" role="status"></p>
+    <p>With AutoSave on, colors stay on this Mac. Choose <b>Enable local colors</b> in the Formula Trace app and approve Accessibility if permitted. If the grid is unavailable, check <b>View → Headings</b>, switch back to Excel and try <b>Check grid</b>.</p>
+  </div>
+  <p>Close before saving. When AutoSave is off, temporary formatting rules and opened groups can mark a file as changed. A save or crash can leave a rule behind.</p>
+</details>
 <details id="legend"><summary>Map colors</summary><p>Choose colors for the next map. Clear a category to keep its original fill.</p><div id="colors"></div></details>
 <details id="keys">
   <summary>Keyboard shortcuts</summary>
@@ -55,9 +67,11 @@
   <p>Lists over ten links group by worksheet. Large ranges open in blocks. Repeat the trace shortcut on the top row to expand or collapse the list. Double-click a cell to start a new list.</p>
   <p>A disclosure arrow means the row has children in this view. Excel checks visible links as you scroll.</p>
   <p>Long formulas wrap and scroll separately from the rows. Selecting a reference reveals its place in the formula when available.</p>
+  <p>Tracing a dynamic array highlights its spill. Hidden details return to their original visibility when you leave the preview. Close the trace before saving. Enter returns to the source if the destination would be hidden.</p>
+  <p>Control+Q and Control+Shift+Q start with automatic cell colors. You can change this under Trace colors. Close the trace before saving.</p>
   <p>In the Mac floating window, clicking a cell leaves the keyboard in Excel. Esc still returns to the source. Click the trace title bar to resume navigation.</p>
   <p>On Mac, open Formula Trace from your Applications folder and choose Settings → Menu bar icon to change when the icon appears.</p>
-  <p>Formula Trace 0.3.7</p>
+  <p>Formula Trace 0.3.8</p>
   <p>Mac sidebar · Grid Escape · Glass title bar</p>
 </details>
 </main></body></html>

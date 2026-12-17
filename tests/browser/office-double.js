@@ -6,6 +6,19 @@ window.lastSelection = {};
 window.visible = true;
 window.formatAccesses = 0;
 window.mapChecks = 0;
+window.hiddenRows = new Set();
+window.hiddenColumns = new Set();
+window.hiddenSheets = new Set();
+const protection={protected:false,load(){}};
+function stripe(id,rowIndex,columnIndex,rowCount=1) {
+  const rows=Array.from({length:rowCount},(_,i)=>id+'!'+(rowIndex+i));
+  const col=id+'!'+columnIndex;
+  return {rowIndex,columnIndex,load(){},
+    get rowHidden(){return rows.every(r=>hiddenRows.has(r))?true:rows.some(r=>hiddenRows.has(r))?null:false;},
+    set rowHidden(hidden){for (const r of rows) hidden?hiddenRows.add(r):hiddenRows.delete(r);},
+    get columnHidden(){return hiddenColumns.has(col);},
+    set columnHidden(hidden){hidden?hiddenColumns.add(col):hiddenColumns.delete(col);}};
+}
 let onVisibility, onSelection;
 window.hostVisibility = shown => {
   window.visible = shown;
@@ -20,6 +33,11 @@ const sample = {
   // Empty cells used to verify that a worksheet click and Down retain grid focus.
   'Summary!A5': ['', '', []],
   'Summary!A6': ['', '', []],
+  'Blank!A1': ['', '', []],
+  'Blank!B2': ['=D4+F7+SUM(H4:J5)', '0', ['Blank!D4','Blank!F7','Blank!H4:J5']],
+  'Blank!D4': ['', '', []],
+  'Blank!F7': ['', '', []],
+  'Blank!H4': ['', '', []],
   'Summary!B2': ["='Cash Flow'!B4/Debt!B4", '1.50x', ['Cash Flow!B4', 'Debt!B4']],
   'Cash Flow!B4': ['=B2-B3', '150', ['Cash Flow!B2', 'Cash Flow!B3']],
   'Debt!B4': ['=B2+B3', '100', ['Debt!B2', 'Debt!B3']],
@@ -48,11 +66,29 @@ sample['Group demo!A2']=["=SUM('North Team'!D1:D103)",'5356',['North Team!D1:D10
 for (let i=1;i<=103;i++) sample['North Team!D'+i]=[i,String(i),[]];
 let empty = false;
 window.childCounts=[];
+sample['Spill!F2']=['=B2+C4','7',['Spill!B2','Spill!C4']];
+sample['Spill!B2']=['=SEQUENCE(3,2)','1',[]];
+sample['Spill!C4']=[6,'6',[]];
+window.colorRules=[];
+let seq=0;
+function formats(key) {
+  if (!window.allowColors) {window.formatAccesses++;throw Error('Unexpected formatting rule');}
+  return {load(){},get items(){return colorRules.filter(rule=>rule.key===key);},add(type){
+    const rule={id:String(++seq),type,key,load(){},custom:{rule:{load(){}},format:{fill:{},font:{}}},
+      delete(){colorRules.splice(colorRules.indexOf(rule),1);}};
+    colorRules.push(rule);
+    return rule;
+  }};
+}
 
 function sheet(id) {
   return {
-    id, name: id, load() {},
-    activate() { window.activeSheet = id; },
+    id, name: id, load() {}, protection,
+    get visibility(){return hiddenSheets.has(id)?'Hidden':'Visible';},
+    set visibility(value){if (value==='Hidden') hiddenSheets.add(id);else hiddenSheets.delete(id);},
+    autoFilter:{isDataFiltered:false,load(){}},tables:{load(){},items:[]},
+    getRangeByIndexes:(row,col,count)=>stripe(id,row,col,count),
+    activate() { if (hiddenSheets.has(id)) throw Error('Hidden sheet');window.activeSheet = id; },
     getRange: address => range(id + '!' + address),
     getRanges: address => group(address.split(',').map(a => range(id + '!' + a)))
   };
@@ -62,6 +98,7 @@ function group(items) {
   return {
     worksheet: items[0].worksheet,
     areas: {items, load() {}},
+    get conditionalFormats(){return items[0].conditionalFormats;},
     select() {
       items[0].select();
       window.active=window.activeSheet+'!'+items.map(item=>item.address.split('!')[1]).join(',');
@@ -83,11 +120,17 @@ function range(key) {
   const [formula, value, precedents] = sample[firstKey];
   const rows=address.split(':').map(cell=>Number(cell.match(/\d+$/)[0]));
   return {
+    ...stripe(name,rows[0]-1,address.charCodeAt(0)-65,rows.at(-1)-rows[0]+1),
     worksheet: sheet(name), address: "'" + name + "'!" + address,
     get format() { window.formatAccesses++; throw Error('Trace touched formatting'); },
-    get conditionalFormats() { window.formatAccesses++; throw Error('Trace touched rules'); },
-    text: [[value]], formulas: [[formula]], rowCount: rows.at(-1)-rows[0]+1, columnCount: 1,
-    left: 50, top: 35, width: 45, height: 18, load() {}, getCell: () => range(firstKey),
+    get conditionalFormats() {return formats(key);},
+    hasSpill:key==='Spill!B2' || key==='Spill!C4',
+    getSpillParentOrNullObject(){return key==='Spill!C4'?range('Spill!B2'):{isNullObject:true};},
+    getSpillingToRangeOrNullObject(){return key==='Spill!B2'?range('Spill!B2:C4'):{isNullObject:true,load(){}};},
+    text: [[value]], formulas: [[formula]], rowCount: rows.at(-1)-rows[0]+1,
+    columnCount:address.split(':').at(-1).charCodeAt(0)-address.charCodeAt(0)+1,
+    left:(address.charCodeAt(0)-65)*50,top:(rows[0]-1)*18+17,width:45,
+    height:18*(rows.at(-1)-rows[0]+1),load(){},getCell:()=>range(firstKey),
     select() {
       if (window.activeSheet !== name) throw Error('Wrong sheet active');
       if (window.rejectCell===key) throw Error('Cell unavailable');
@@ -130,18 +173,25 @@ window.Office = {
 window.Excel = {
   run: fn => fn({
     workbook: {
+      load(){}, autoSave:window.testAutoSave??false,readOnly:window.testReadOnly??false,protection,
       getSelectedRanges: () => sheet(window.activeSheet).getRanges(window.active.split('!')[1]),
+      getActiveCell:()=>range(window.active.split(':')[0]),
       onSelectionChanged:{add(fn){ onSelection=fn; }},
+      onAutoSaveSettingChanged:{add(fn){window.changeAutoSave=fn;}},
       onActivated:{add(){}},
-      worksheets: {getItem: sheet,onActivated:{add(){}},getActiveWorksheet:()=>({
-        name:'Empty sheet',load(){},
+      worksheets: {getItem: sheet,getItemOrNullObject:sheet,onActivated:{add(){}},getActiveWorksheet:()=>({
+        id:window.activeSheet,name:'Empty sheet',load(){},
         getRange:()=>({conditionalFormats:{load(){},items:[]}}),
         getUsedRangeOrNullObject(){window.mapChecks++;return {isNullObject:true,load(){}};}
       })},
       application: {activeWindow: {
-        load(){}, scrollIntoView() {},
-        visibleRange:{left:0,top:0,width:800,height:400,load(){}},
-        pointsToScreenPixelsX:x=>({value:x+35}), pointsToScreenPixelsY:y=>({value:y+244})
+        load(){}, scrollIntoView() {},split:true,freezePanes:true,zoom:75,showHeadings:true,
+        smallScroll(...delta){(window.layoutRefreshes??=[]).push(delta);},
+        visibleRange:{left:0,getCell:()=>range(window.activeSheet+'!A1'),get top(){
+          const row=Number(window.active.split('!').at(-1).match(/\d+/)?.[0]||1);
+          return Math.max(0,row-8)*18;
+        },width:800,height:400,load(){}},
+        pointsToScreenPixelsX:x=>({value:x+35}), pointsToScreenPixelsY(y){return {value:y+244-this.visibleRange.top};}
       }}
     },
     async sync() {

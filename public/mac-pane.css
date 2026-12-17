@@ -207,6 +207,8 @@
 }
 .mac-pane details[open] summary::before { transform: translateY(-1px) rotate(135deg) }
 .mac-pane details p { line-height: 1.5 }
+.mac-pane #trace-colors label { display: flex; align-items: center; gap: 5px; margin: 7px 0 2px }
+.mac-pane #trace-colors input { margin: 0; accent-color: var(--accent) }
 .mac-pane #keys dl {
   background: var(--surface); border-radius: var(--radius); padding: 10px;
   border: 1px solid var(--separator); gap: 8px 11px;
@@ -267,6 +269,14 @@
   .mac-pane td { font-size: 11.5px }
   .mac-pane #options button { min-height: 17px }
   .mac-pane #tint { font-size: 10.5px }
+}
+@media (max-height: 260px) {
+  /* Excel can leave just 242 points below the task pane title bar. Keep
+     the footer and the temporary-edit warning visible without page scroll. */
+  .mac-pane #trace-pane:has(#target-formula:not(:empty)):has(#pages[hidden]) #scroll,
+  .mac-pane #trace-pane:has(#tint[aria-pressed=true]):has(#pages[hidden]) #scroll { min-height: 60px }
+  .mac-pane #trace-pane:has(#target-formula:not(:empty)):has(#tint[aria-pressed=true]) #scroll { min-height: 41px }
+  .mac-pane #trace-pane #status { margin-block: 0 }
 }
 @supports (height: round(down, 30px, 10px)) {
   @media (min-height: 560px) {

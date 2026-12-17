@@ -146,7 +146,12 @@ function draw(model:WindowModel) {
     }
   }
   element('tint').textContent=model.tint;
-  element('tint').dataset.mode=model.tint==='Cell color on'?'colored':'';
+  const colored=model.tint==='Clear colors';
+  button('tint').dataset.mode=colored?'colored':model.tint?'selection':'off';
+  button('tint').setAttribute('aria-pressed',String(colored));
+  button('tint').disabled=!model.tint || (!colored && model.step.startsWith('Grid selection'));
+  button('tint').title=colored?'Remove the current trace colors':
+    'Show the current trace in color. AutoSave uses local colors only.';
   // A tint/status notification can arrive while someone is reading a
   // long formula. Replacing the text then would discard their scroll offset.
   const formula=element('formula');
@@ -240,8 +245,13 @@ document.addEventListener('pointerdown',e=>{
   if (!(e.target instanceof Element && e.target.closest('.tools'))) tools(false);
 });
 element('tools').addEventListener('click',()=>tools(false));
-for (const id of ['inputs','dependents','back','list','highlight','sidebar','prev-page','next-page']) {
-  button(id).onclick=()=>send(id);
+for (const id of ['inputs','dependents','back','list','highlight','tint','sidebar','prev-page','next-page']) {
+  button(id).onclick=()=>{
+    send(id);
+    // Some web views leave the toggle focused after a click. Return and
+    // the arrows should continue from the highlighted reference.
+    if (id==='tint') body.querySelector<HTMLElement>('tr[aria-current=true]')?.focus({preventScroll:true});
+  };
 }
 button('pop-out').onclick=()=>body.querySelector<HTMLElement>('tr[aria-current=true]')?.focus({preventScroll:true});
 button('close').onclick=()=>send('escape');

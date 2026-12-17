@@ -10,7 +10,7 @@ struct TintFrame: Decodable {
         until.isFinite && areas.count <= 24 && areas.allSatisfy { area in
             area.count == 5 && (-65536...65536).contains(area[0]) &&
             (-65536...65536).contains(area[1]) && (1...8192).contains(area[2]) &&
-            (1...8192).contains(area[3]) && (0...1).contains(area[4])
+            (1...8192).contains(area[3]) && (0...2).contains(area[4])
         }
     }
 }
@@ -21,8 +21,20 @@ private final class TintPanel: NSPanel {
 }
 
 private final class Tint: NSView {
-    var source = false
+    var kind=0
+    var local=false
     override func draw(_ dirtyRect: NSRect) {
+        if local {
+            let color=kind==1 ? NSColor.systemPink : (kind==2 ? .systemGreen : .systemBlue)
+            color.withAlphaComponent(0.28).setFill()
+            bounds.fill()
+            color.withAlphaComponent(0.94).setStroke()
+            let path=NSBezierPath(rect:bounds.insetBy(dx:1,dy:1))
+            path.lineWidth=1.5
+            path.stroke()
+            return
+        }
+        let source=kind==1
         let color = source ? NSColor(srgbRed: 0.05, green: 0.69, blue: 0.96, alpha: 1)
                            : NSColor(srgbRed: 1, green: 0.79, blue: 0.02, alpha: 1)
         color.withAlphaComponent(source ? 0.26 : 0.42).setFill()
@@ -41,8 +53,10 @@ final class TraceShading {
     private var previousCount = -1
     private let traceVisible: () -> Bool
     private let reportCount: (Int) -> Void
+    private let local:Bool
 
-    init(traceVisible: @escaping () -> Bool = { false }, report: @escaping (Int) -> Void = { _ in }) {
+    init(traceVisible: @escaping () -> Bool = { false },local:Bool=false,report: @escaping (Int) -> Void = { _ in }) {
+        self.local=local
         self.traceVisible = traceVisible
         self.reportCount = report
     }
@@ -92,7 +106,7 @@ final class TraceShading {
     // Excel is busy, the task pane unloads or the local connection drops.
     @discardableResult func display(_ frame: TintFrame) -> Bool {
         guard frame.valid, !frame.areas.isEmpty else { clear(); return false }
-        expiration = min(frame.until, Date().timeIntervalSince1970 * 1000 + 1250)
+        expiration = min(frame.until, Date().timeIntervalSince1970 * 1000 + (local ? 2350:1250))
         guard canDisplay, let top = NSScreen.screens.first?.frame.maxY else { clear(); return false }
         var count = 0
         for area in frame.areas {
@@ -102,8 +116,9 @@ final class TraceShading {
             if count == panels.count { panels.append(newPanel()) }
             let panel = panels[count]
             if panel.frame != rect { panel.setFrame(rect, display: false) }
-            if let tint = panel.contentView as? Tint, tint.source != (area[4] == 1) {
-                tint.source = area[4] == 1
+            if let tint = panel.contentView as? Tint, tint.kind != area[4] || tint.local != local {
+                tint.kind=area[4]
+                tint.local=local
                 tint.needsDisplay = true
             }
             if !panel.isVisible { panel.orderFrontRegardless() }

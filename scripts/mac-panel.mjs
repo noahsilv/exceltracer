@@ -4,7 +4,7 @@
 const tokenPattern=/^[a-f0-9]{32}$/;
 const actions=new Set(['check-selection','shortcut-unavailable','pause-tint','resume-tint','inactive','escape','enter','sidebar','trace-inputs','trace-users','map',
   'ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','tree','inputs','dependents',
-  'back','list','highlight','prev-page','next-page','preview','toggle','drill','viewport']);
+  'back','list','highlight','tint','prev-page','next-page','preview','toggle','drill','viewport']);
 const isToken=token=>typeof token==='string' && tokenPattern.test(token);
 const text=(s,limit)=>typeof s==='string' && s.length<=limit;
 function validState(model) {

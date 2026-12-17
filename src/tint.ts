@@ -1,135 +1,357 @@
-import { sameSelection, type CellRef } from './excel.js';
+import { sameSelection, stillSelected, type CellRef, type Mode } from './excel.js';
+import { validArea } from './rows.js';
+import { checkGrid,measureGrid } from './grid-check.js';
 
-// The highlight request sends a short-lived, random pane ID and up to
-// 24 rectangles. The last number is the color (1 for the source, 0 for a link).
-export type Area = [number,number,number,number,number];
-interface Rect {left:number;top:number;width:number;height:number}
-interface Target {ref:CellRef;source?:CellRef;atSource:boolean}
+// AutoSave never gets a formatting rule. On Mac, send only the row and
+// column bounds of the current selection to the local, read-only renderer.
+export const previewColors={source:'#F9BED2',inputs:'#ACD9FF',dependents:'#AEECC4'};
+// White text from a dark cell can disappear under a light preview, especially
+// with the selection shade. The ink belongs to the same temporary rule.
+export const previewInk='#102033';
+export const lifetime=90_000;
+interface Owned {address:string;marker:string}
+interface Batch {sheetId:string; rules:Owned[]}
+interface LocalFrame {
+  token:string;areas:number[][];renew?:ReturnType<typeof setTimeout>;
+  scope?:number[];layout?:number[][];attempt?:number;checked?:boolean;
+}
+export const localMac=()=>typeof Office!=='undefined' && !!Office.PlatformType &&
+  Office.context.platform===Office.PlatformType.Mac && typeof location!=='undefined' &&
+  location.protocol==='https:' && location.hostname==='localhost';
 
-export function intersect(view:Rect,cell:Rect) {
-  const left=Math.max(view.left,cell.left);
-  const top=Math.max(view.top,cell.top);
-  const right=Math.min(view.left+view.width,cell.left+cell.width);
-  const bottom=Math.min(view.top+view.height,cell.top+cell.height);
-  if (left<right && top<bottom) return {left,top,right,bottom};
+async function localRequest(frame:LocalFrame,claim:boolean,release=false) {
+  const abort=new AbortController();
+  const timer=setTimeout(()=>abort.abort(),1300);
+  try {
+    const reply=await fetch('/cell-preview',{method:'POST',credentials:'omit',redirect:'error',
+      signal:abort.signal,keepalive:release,headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({grid:true,token:frame.token,claim,areas:release?[]:frame.areas,
+        layout:release || claim?undefined:frame.layout})});
+    if (reply.status===201) return 200; // Refresh the measured layout before the next draw.
+    frame.scope=undefined;
+    frame.layout=undefined;
+    if (!release && reply.status===425) {
+      const header=reply.headers?.get('X-Trace-Viewport');
+      if (header && /^-?\d{1,6},-?\d{1,6},\d{2,5},\d{2,5}$/.test(header)) frame.scope=header.split(',').map(Number);
+    }
+    return reply.status;
+  } catch { return 0; }
+  finally { clearTimeout(timer); }
 }
 
-export async function screenAreas(target:Target):Promise<Area[]> {
-  return Excel.run(async ctx=>{
-    const win=ctx.workbook.application.activeWindow;
-    const view=win.visibleRange;
-    const selection=ctx.workbook.getSelectedRanges();
-    const {ref,source,atSource}=target;
-    const includeSource=!atSource && source && source.sheetId===ref.sheetId && !source.address.includes(',');
-    const root=includeSource ? selection.worksheet.getRange(source.address) : undefined;
-    selection.worksheet.load('id');
-    selection.areas.load('items/address,items/left,items/top,items/width,items/height');
-    root?.load('left,top,width,height');
-    win.load('split,showRightToLeft');
-    view.load('left,top,width,height');
-    await ctx.sync();
-    if (win.split || win.showRightToLeft || !sameSelection(selection,ref)) return [];
-    const areas=selection.areas.items.slice(0,24).map(cell=>({cell,source:atSource}));
-    if (root && areas.length<24) areas.unshift({cell:root,source:true});
-    const points=areas.flatMap(({cell,source})=>{
-      const rect=intersect(view,cell);
-      if (!rect) return [];
-      return [{x:win.pointsToScreenPixelsX(rect.left),y:win.pointsToScreenPixelsY(rect.top),
-        right:win.pointsToScreenPixelsX(rect.right),bottom:win.pointsToScreenPixelsY(rect.bottom),source}];
-    });
-    if (points.length) await ctx.sync();
-    const result:Area[]=[];
-    for (const {x,y,right,bottom,source} of points) {
-      const width=Math.round(right.value-x.value), height=Math.round(bottom.value-y.value);
-      if (width>0 && height>0 && width<=8192 && height<=8192) {
-        result.push([Math.round(x.value),Math.round(y.value),width,height,source?1:0]);
-      }
-    }
-    return result;
+function ruleFormula(marker:string,until:Date) {
+  // A saved rule must stop coloring after the lease on the next evaluation,
+  // even when the task pane was killed. A normal close deletes the rule.
+  const date=[until.getFullYear(),until.getMonth()+1,until.getDate()].join(',');
+  const time=[until.getHours(),until.getMinutes(),until.getSeconds()].join(',');
+  return '=AND(N("'+marker+'")=0,NOW()<DATE('+date+')+TIME('+time+'))';
+}
+
+// Excel defines ConditionalFormat.id as a collection priority. It can be
+// reused, and deleting a rule can renumber the rest. Only the unique marker
+// identifies a preview. Never delete two cached objects across a renumber.
+async function readPreview(ctx:Excel.RequestContext,sheet:Excel.Worksheet,batch:Batch) {
+  const addresses=new Set(batch.rules.flatMap(item=>item.address.split(',')));
+  const collections=[...addresses].map(address=>{
+    const formats=sheet.getRange(address).conditionalFormats;
+    formats.load('items/type');
+    return formats;
   });
+  await ctx.sync();
+  const candidates=collections.flatMap(formats=>formats.items.filter(rule=>rule.type==='Custom'));
+  for (const rule of candidates) rule.custom.rule.load('formula');
+  if (candidates.length) await ctx.sync();
+  return candidates.filter(rule=>batch.rules.some(item=>
+    rule.custom.rule.formula.includes('"'+item.marker+'"')));
 }
 
-export class CellTint {
-  private target?:Target;
-  private timer?:number;
-  private claimed=false;
-  private waitingSince=0;
-  private pending=Promise.resolve();
-  private enabled=!!Office.PlatformType && Office.context.platform===Office.PlatformType.Mac &&
-    Office.context.requirements.isSetSupported('ExcelApiDesktop','1.1');
-  private token=Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
+export class ExcelColors {
+  enabled=false;
+  localOnly=false;
+  private claiming?:LocalFrame;
+  private local?:LocalFrame;
+  private interrupted?:{ref:CellRef;until:number;frame?:LocalFrame};
+  private localUntil=0;
+  private batch?:Batch;
+  private timer?:ReturnType<typeof setTimeout>;
+  get active() { return !!this.batch || !!this.local; }
+  get onMac() { return !!this.local; }
+  get pendingMac() { return !!this.claiming; }
+  get pausedMac() { return !!this.interrupted && this.interrupted.until>Date.now(); }
+  constructor(private expire:(clear:()=>Promise<void>)=>void,private retry?:()=>void) {}
 
-  constructor(private status:(mode:'selection'|'starting'|'paused'|'colored'|'off')=>void,
-      private floating:()=>boolean=()=>false) {
-    window.addEventListener('blur',()=>{if (!this.floating()) this.clear();});
-    window.addEventListener('pagehide',()=>this.clear());
-    document.addEventListener('visibilitychange',()=>{if(document.hidden && !this.floating())this.clear();});
-  }
-
-  show(ref:CellRef,source?:CellRef) {
-    if (!this.enabled) { this.status('selection'); return; }
-    window.clearTimeout(this.timer);
-    const atSource=ref.sheetId===source?.sheetId && ref.address===source.address;
-    if (this.target?.ref!==ref || this.target.source!==source) {
-      this.waitingSince=0;
-      this.status('starting');
-    }
-    this.target={ref,source,atSource};
-    this.refresh(this.target,true);
-  }
-
-  clear() {
-    window.clearTimeout(this.timer);
-    this.waitingSince=0;
-    this.target=undefined;
-    this.status('off');
-    if (this.claimed) this.enqueue(async()=>{await this.send([],false);});
-  }
-
-  private enqueue(fn:()=>Promise<void>) {
-    this.pending=this.pending.then(fn).catch(()=>{if (this.target) this.status('selection');});
-  }
-
-  private async send(areas:Area[],claim:boolean) {
-    this.claimed=!!areas.length;
-    const controller=new AbortController();
-    const timer=window.setTimeout(()=>controller.abort(),900);
+  // Retry only for the same owner and selection. The helper checks
+  // the same Excel window and viewport again immediately before drawing.
+  private async measure(frame:LocalFrame,ref:CellRef) {
+    const scope=frame.scope;
+    frame.layout=undefined;
+    if (!scope) return false;
+    const current=()=>this.enabled && (this.claiming===frame || this.local===frame);
     try {
-      const response=await fetch('/highlight',{method:'POST',credentials:'omit',redirect:'error',
-        headers:{'Content-Type':'application/json'},signal:controller.signal,keepalive:true,
-        body:JSON.stringify({token:this.token,claim,areas})});
-      if ([404,501].includes(response.status)) this.enabled=false;
-      if (!response.ok) this.claimed=false;
-      return response.status;
-    } finally { window.clearTimeout(timer); }
+      frame.layout=await Excel.run(async ctx=>{
+        const selected=ctx.workbook.getSelectedRanges();
+        selected.worksheet.load('id');
+        selected.areas.load('items/address');
+        const layout=await measureGrid(ctx,scope,()=>current() && sameSelection(selected,ref));
+        if (!layout || !current()) return;
+        const after=ctx.workbook.getSelectedRanges();
+        after.worksheet.load('id');
+        after.areas.load('items/address');
+        await ctx.sync();
+        return current() && sameSelection(after,ref)?layout:undefined;
+      });
+      return current() && !!frame.layout;
+    } catch { return false; }
   }
 
-  private refresh(target:Target,claim:boolean) {
-    this.enqueue(async()=>{
-      if (this.target!==target || (document.hidden && !this.floating())) return;
-      const areas=await screenAreas(target);
-      if (this.target!==target) return;
-      if (!areas.length) {
-        this.clear();
-        this.status('selection');
-        return;
+  private async recoverGrid(frame:LocalFrame,ref:CellRef):Promise<number> {
+    const current=()=>this.enabled && (this.claiming===frame || this.local===frame);
+    if (!current() || !Office.context.requirements?.isSetSupported('ExcelApiDesktop','1.1')) return 425;
+    if (frame.scope) {
+      if (await this.measure(frame,ref) && current()) return localRequest(frame,false);
+      // A newly opened frozen sheet can report its viewport with no
+      // headers. Request a single layout pass, keeping the same selection.
+      // Never try to place a rectangle by estimating the frozen offsets.
+      if (frame.checked || !current()) return 425;
+      frame.checked=true;
+      if (!await stillSelected(ref).catch(()=>false) || !current()) return 425;
+      // The same read as Check grid can make Excel publish the headers
+      // of a frozen pane. Discard its diagnostic text. Only the Mac
+      // helper can confirm the headers and authorize drawing here.
+      await checkGrid();
+      if (!current()) return 425;
+    }
+    try {
+      const ready=await Excel.run(async ctx=>{
+        const selected=ctx.workbook.getSelectedRanges();
+        selected.worksheet.load('id');
+        selected.areas.load('items/address');
+        const win=ctx.workbook.application.activeWindow;
+        win.load('showHeadings');
+        await ctx.sync();
+        if (!current() || !sameSelection(selected,ref) || win.showHeadings!==true) return false;
+        win.smallScroll(0,0,0,0);
+        const after=ctx.workbook.getSelectedRanges();
+        after.areas.load('items/address');
+        after.worksheet.load('id');
+        await ctx.sync();
+        return sameSelection(after,ref);
+      });
+      if (ready && current()) return localRequest(frame,false);
+    } catch { /* Busy, switched or unsupported viewport. Keep the native selection. */ }
+    return 425;
+  }
+
+  // Excel sometimes restores the document without sending a focus event
+  // to the pane. Keep the same native window and token. A newer trace in
+  // any workbook supersedes that token and must always win.
+  private pauseLocal(frame:LocalFrame,ref:CellRef) {
+    this.local=undefined;
+    clearTimeout(frame.renew);
+    clearTimeout(this.timer);
+    const until=this.localUntil;
+    const paused=this.interrupted={ref,until,frame};
+    const attempt=frame.attempt ?? 0;
+    const delay=[550,1500,4000,9000,16000,24000,28000][attempt];
+    frame.attempt=attempt+1;
+    if (this.retry && delay && Date.now()+delay<until) frame.renew=setTimeout(()=>{
+      if (paused===this.interrupted && this.enabled && this.pausedMac) this.retry?.();
+    },delay);
+    this.timer=setTimeout(()=>{
+      if (paused===this.interrupted) void this.clear();
+    },Math.max(0,until-Date.now()));
+  }
+
+  // The normal heartbeat uses the helper only. A missing grid permits
+  // a verified layout request. Renewals never claim a different window.
+  private async drawLocal(frame:LocalFrame,ref:CellRef,deadline?:number,claim=true):Promise<string> {
+    this.claiming=frame;
+    this.localUntil=deadline ?? Date.now()+lifetime;
+    let status=await localRequest(frame,claim);
+    if (status===425) status=await this.recoverGrid(frame,ref);
+    if (this.claiming!==frame) return '';
+    this.claiming=undefined;
+    const until=this.localUntil;
+    if (Date.now()>=until) {await localRequest(frame,false,true);return '';}
+    if (status!==200) {
+      if (status===203 || (status===425 && frame.scope)) this.pauseLocal(frame,ref);
+      else {
+        if (status===202 || status===425) this.interrupted={ref,until};
+        if (status===202 || status===0 || status===425 || status===422) void localRequest(frame,false,true);
       }
-      const response=await this.send(areas,claim);
-      if (this.target!==target) return;
-      // The native helper deliberately hides when another app is in front.
-      if (response===202) {
-        if (!this.waitingSince) this.waitingSince=Date.now();
-        this.status(Date.now()-this.waitingSince<1800?'starting':'paused');
-      } else {
-        this.waitingSince=0;
-        this.status(response===200?'colored':'selection');
+      if (status===203) return 'Return to Excel for local colors · Using Excel selection';
+      if (status===428) return 'Enable local colors in Formula Trace settings · Using Excel selection';
+      if (status===425) return frame.scope ? 'Grid unavailable · Try Trace colors → Check grid in the right pane' :
+        'Excel grid unavailable · Using Excel selection';
+      if (status===422) return 'Headers unavailable · Using Excel selection';
+      return 'Local colors unavailable · Using Excel selection';
+    }
+    frame.attempt=0;
+    this.local=frame;
+    const renew=async()=>{
+      if (this.local!==frame) return;
+      // The task pane can resize or the user can move Excel to another
+      // screen. Ask for a new viewport if the previous one no longer fits.
+      // Never use its old dimensions after an unsuccessful measurement.
+      let measured=!frame.scope || await this.measure(frame,ref);
+      if (!measured && this.local===frame) measured=await stillSelected(ref).catch(()=>false);
+      if (this.local!==frame) return;
+      let status=measured?await localRequest(frame,false):409;
+      if (this.local===frame && status===425) status=await this.recoverGrid(frame,ref);
+      if (this.local!==frame) return;
+      if (status===200) frame.renew=setTimeout(renew,frame.scope?650:900);
+      else this.expire(async()=>{
+        if (this.local!==frame) return;
+        if (status===203 || (status===425 && frame.scope)) this.pauseLocal(frame,ref);
+        else if (status===202) await this.suspend(ref);
+        else await this.clear();
+      });
+    };
+    frame.renew=setTimeout(renew,900);
+    this.timer=setTimeout(()=>this.expire(async()=>{
+      if (this.local!==frame) return;
+      await this.clear();
+    }),Math.max(0,until-Date.now()));
+    return '';
+  }
+
+  // Preserve only the interrupted Mac overlay. Returning to Excel must
+  // never start a new 90 s lease or add rules in the background.
+  async suspend(ref:CellRef) {
+    const until=this.localUntil;
+    if (!this.onMac && !this.pendingMac) return;
+    const stop=this.clear();
+    if (this.enabled && until>Date.now()) this.interrupted={ref,until};
+    await stop;
+  }
+
+  async resume(ref:CellRef,source:CellRef|undefined,mode:Mode) {
+    const saved=this.interrupted;
+    if (!saved || saved.ref!==ref || this.active || this.pendingMac || !this.enabled ||
+        saved.until<=Date.now()) return;
+    if (!saved.frame) return this.show(ref,source,mode,saved.until);
+    clearTimeout(saved.frame.renew);
+    const same=await stillSelected(ref).catch(()=>false);
+    if (this.interrupted!==saved) return;
+    if (!same || !this.enabled || Date.now()>=saved.until) {
+      await this.clear();
+      return same?'':'Selection changed · Colors paused';
+    }
+    clearTimeout(this.timer);
+    this.interrupted=undefined;
+    saved.frame.layout=undefined;
+    return this.drawLocal(saved.frame,ref,saved.until,false);
+  }
+
+  async clear() {
+    const frame=this.local || this.claiming || this.interrupted?.frame;
+    this.interrupted=undefined;
+    clearTimeout(this.timer);
+    if (frame) {
+      this.local=undefined;
+      this.claiming=undefined;
+      clearTimeout(frame.renew);
+      await localRequest(frame,false,true);
+    }
+    const batch=this.batch;
+    if (!batch) return;
+    try {
+      await Excel.run(async ctx=>{
+        const sheet=ctx.workbook.worksheets.getItemOrNullObject(batch.sheetId);
+        await ctx.sync();
+        if (sheet.isNullObject) return;
+        // Rescan after each deletion, including the last. A failed or
+        // partial delete must remain retryable, never look like success.
+        const limit=batch.rules.reduce((n,r)=>n+r.address.split(',').length,0)+2;
+        for (let attempt=0;attempt<=limit;attempt++) {
+          const [owned]=await readPreview(ctx,sheet,batch);
+          if (!owned) return;
+          if (attempt===limit) throw Error('Excel did not remove a preview rule');
+          owned.delete();
+          await ctx.sync();
+        }
+      });
+      if (this.batch===batch) this.batch=undefined;
+    } catch {
+      throw Error('Finish editing and press Esc again to remove the preview colors before saving.');
+    }
+  }
+
+  async show(ref:CellRef,source:CellRef|undefined,mode:Mode,localUntil?:number):Promise<string> {
+    await this.clear();
+    if (!this.enabled) return '';
+    const grid=ref.previewAddress || ref.address;
+    const same=source?.sheetId===ref.sheetId;
+    const root=same && ref.address===source.address;
+    const targets=[{address:grid,color:root?previewColors.source:previewColors[mode]}];
+    if (same && !root) targets.unshift({address:source.address,color:previewColors.source});
+    const areas=targets.flatMap(t=>t.address.split(','));
+    if (areas.length>24 || !areas.every(validArea))
+      return 'Large selection · Using Excel selection';
+    const token=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+    const batch:Batch={sheetId:ref.sheetId,rules:[]};
+    let local:LocalFrame|undefined;
+    try {
+      const notice=await Excel.run(async ctx=>{
+        const book=ctx.workbook;
+        const sheet=book.worksheets.getItem(ref.sheetId);
+        const selected=book.getSelectedRanges();
+        selected.worksheet.load('id');
+        selected.areas.load('items/address');
+        book.load('autoSave,readOnly');
+        book.protection.load('protected');
+        sheet.protection.load('protected');
+        const cells=areas.map(address=>sheet.getRange(address));
+        cells.forEach(cell=>cell.load('rowIndex,columnIndex,rowCount,columnCount'));
+        await ctx.sync();
+        if (!sameSelection(selected,ref)) return 'Selection changed · Colors paused';
+        if (book.autoSave===true || this.localOnly || localUntil!==undefined) {
+          if (!localMac()) return 'AutoSave or local colors · Using Excel selection';
+          const kinds=targets.flatMap(t=>t.address.split(',').map(()=>t.color===previewColors.source?1:
+            mode==='dependents'?2:0));
+          local={token,areas:cells.map((cell,i)=>[cell.rowIndex+1,cell.columnIndex+1,
+            cell.rowIndex+cell.rowCount,cell.columnIndex+cell.columnCount,kinds[i]])};
+          return '';
+        }
+        if (book.autoSave!==false || book.readOnly!==false || book.protection.protected!==false ||
+            sheet.protection.protected!==false) return 'AutoSave or protection · Using Excel selection';
+        // Whole rows/columns can use a clipped local overlay, but never
+        // install workbook-wide formatting, even on a single short row.
+        if (areas.some(a=>/^\$?(?:[A-Z]+|\d+):/i.test(a)) ||
+            cells.reduce((n,r)=>n+r.rowCount*r.columnCount,0)>50_000)
+          return 'Large block · Using Excel selection';
+        this.batch=batch;
+        const until=new Date(Date.now()+lifetime);
+        targets.forEach(({address,color},index)=>{
+          const marker='FormulaTracePreview_'+token+'_'+index;
+          batch.rules.push({address,marker});
+          const range=address.includes(',')?sheet.getRanges(address):sheet.getRange(address);
+          const rule=range.conditionalFormats.add('Custom');
+          rule.custom.rule.formula=ruleFormula(marker,until);
+          rule.stopIfTrue=false;
+          rule.custom.format.fill.color=color;
+          rule.custom.format.font.color=previewInk;
+          // Excel for Mac can append even when add() requests top priority.
+          // Change the new rule last and discard its now-stale object.
+          rule.priority=0;
+        });
+        await ctx.sync();
+        const applied=await readPreview(ctx,sheet,batch);
+        if (!batch.rules.every(item=>applied.some(rule=>rule.custom.rule.formula.includes('"'+item.marker+'"'))))
+          throw Error('Could not verify the temporary colors');
+        return '';
+      });
+      if (local) return await this.drawLocal(local,ref,localUntil);
+      if (this.batch===batch) {
+        this.timer=setTimeout(()=>this.expire(async()=>{
+          if (this.batch!==batch) return;
+          await this.clear();
+        }),lifetime);
       }
-      // Keep coordinates current through scroll, zoom and resize. If the
-      // task pane dies, the helper expires the last frame on its own.
-      if (this.claimed) {
-        const paused=response===202 && Date.now()-this.waitingSince>=1800;
-        this.timer=window.setTimeout(()=>this.refresh(target,false),paused?750:300);
-      }
-    });
+      return notice;
+    } catch {
+      await this.clear();
+      return 'Excel could not add colors · Using Excel selection';
+    }
   }
 }

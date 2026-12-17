@@ -28,23 +28,37 @@ export function expression(formula: string): Part {
         if (ch === quote) { if (formula[i+1] === ch) i++; else quote = ''; }
         continue;
       }
+      // A table header can contain apostrophes, quotes, commas, braces
+      // and operators. Within brackets a single quote escapes a special
+      // character rather than opening a quoted worksheet name.
+      if (bracket) {
+        if (ch==="'" && /[\[\]'#@]/.test(formula[i+1])) i++;
+        else if (ch==='[') bracket++;
+        else if (ch===']') bracket--;
+        continue;
+      }
       if (ch === '"' || ch === "'") { quote = ch; continue; }
-      if (ch === '[') bracket++;
-      if (ch === ']') bracket--;
+      if (ch === '[') { bracket++;continue; }
+      if (ch === ']') return leaf;
       if (ch === '{') braces++;
       if (ch === '}') braces--;
-      if (bracket || braces) continue;
+      if (braces) continue;
       if (ch === '(') { if (paren++ === 0 && open < 0) open = i; continue; }
       if (ch === ')') { if (--paren === 0 && close < 0) close = i; continue; }
       if (paren === 1 && ch === ',') commas.push(i);
       if (paren !== 0) continue;
+      // Do not split a literal Excel error at the slash within it.
+      if (ch==='#') {
+        const token=/^#(?:DIV\/0!|N\/A)/i.exec(formula.slice(i,i+7))?.[0];
+        if (token) { i+=token.length-1;continue; }
+      }
       const op = /^(<>|<=|>=|[=<>&+*/^-])/.exec(formula.slice(i,i+2))?.[0];
       if (!op) continue;
       if (op === '+' || op === '-') {
         let previous=i-1;
         while (previous>=lo && /\s/.test(formula[previous])) previous--;
         if (previous<lo || /[=(,+*/^<>&-]/.test(formula[previous]) ||
-            (/[Ee]/.test(formula[i-1]) && /(?:^|[^\w.])\d+(?:\.\d*)?E$/i.test(formula.slice(lo,i)))) continue;
+            (/[Ee]/.test(formula[i-1]) && /(?:^|[^\w.])(?:\d+(?:\.\d*)?|\.\d+)E$/i.test(formula.slice(lo,i)))) continue;
       }
       const p = /^[<>=]/.test(op) ? 1 : op === '&' ? 2 : /[+-]/.test(op) ? 3 : /[*\/]/.test(op) ? 4 : 5;
       if (p<priority) operators.length=0;

@@ -1,8 +1,14 @@
+import { spillBounds } from './preview.js';
+import { sameAreas } from './rows.js';
+
 export type Mode = 'inputs' | 'dependents';
-export interface CellRef { sheetId: string; address: string }
+// A spill preview selects the entire footprint. Drilling, Enter and Escape
+// still use the individual cell whose formula or value was requested.
+export interface CellRef { sheetId: string; address: string; previewAddress?:string }
 interface Related extends CellRef { sheet: string; label: string; value: string }
 export interface Trace extends CellRef {
   sheet: string; formula: string; value: string; related: Related[]; total: number;
+  spill?: boolean;
 }
 
 // The manifest allows ExcelApi 1.13. RangeAreas.select arrived in 1.18.
@@ -33,13 +39,9 @@ function localAddress(range: Excel.Range) {
   return range.address.slice(range.address.lastIndexOf('!') + 1);
 }
 
-function canonical(address:string) {
-  return address.replace(/\$/g,'').toUpperCase().split(',').sort().join(',');
-}
-
 export function sameSelection(selection:Excel.RangeAreas,ref:CellRef) {
   return selection.worksheet.id===ref.sheetId &&
-    canonical(selection.areas.items.map(localAddress).join(','))===canonical(ref.address);
+    sameAreas(selection.areas.items.map(localAddress).join(','),ref.previewAddress || ref.address);
 }
 
 // Never move a user's subsequent manual selection when the host hides the pane.
@@ -96,7 +98,7 @@ export async function inspect(mode: Mode, target?: CellRef, selectTarget = true)
     const first = sources[0];
     const single = sources.length === 1 && first.rowCount === 1 && first.columnCount === 1;
     if (single) {
-      first.load('text,formulas');
+      first.load('text,formulas,hasSpill');
       await context.sync();
     }
     const expression = single ? first.formulas[0][0] : undefined;
@@ -109,6 +111,7 @@ export async function inspect(mode: Mode, target?: CellRef, selectTarget = true)
       related: [], total: 0
     };
     const unique = new Map<string,Excel.Range>();
+    if (single && first.hasSpill) trace.spill=true;
     for (const source of sources) {
       // Excel signals an empty result with ItemNotFound at sync. Isolate each query so
       // an unrelated selected cell cannot discard the other cells' dependencies.
@@ -177,35 +180,83 @@ export async function loadReferenceValues(rows:{ref?:CellRef;value?:string}[]) {
   }
 }
 
+const geometry='left,top,width,height,rowIndex,columnIndex';
+const desktopMac=()=>!!Office.PlatformType && Office.context.platform===Office.PlatformType.Mac;
+// Mac Excel's point-based ScrollIntoView can overshoot both axes at
+// fractional zoom, e.g. R35 becomes invisible above and left of Z50.
+// Use worksheet indices on the affected axes. Keep the rest of the
+// viewport fixed, including cells in a frozen strip.
+function scrollToFrame(win:Excel.Window,view:Excel.Range|undefined,frame:Excel.Range) {
+  const across=!view || frame.left<view.left || frame.left+frame.width>view.left+view.width;
+  const down=!view || frame.top<view.top || frame.top+frame.height>view.top+view.height;
+  if (!across && !down) return false;
+  if (!view || !desktopMac()) {
+    win.scrollIntoView(frame.left,frame.top,frame.width,frame.height);
+    return true;
+  }
+  const x=frame.columnIndex,y=frame.rowIndex;
+  const xFrozen=win.freezePanes && x<win.splitColumn;
+  const yFrozen=win.freezePanes && y<win.splitRow;
+  if (across && !xFrozen && Number.isInteger(x)) win.scrollColumn=x+1;
+  if (down && !yFrozen && Number.isInteger(y)) win.scrollRow=y+1;
+  return (across && !xFrozen) || (down && !yFrozen);
+}
+
+// A docked pane can cover the opening cell. Scroll the actual Excel grid
+// once, without reselecting the cell or moving focus from the explorer.
+export async function revealOpening(ref:CellRef) {
+  if (!Office.context.requirements.isSetSupported('ExcelApiDesktop','1.1')) return;
+  try {
+    await Excel.run(async ctx=>{
+      const win=ctx.workbook.application.activeWindow;
+      const view=win.visibleRange, selection=ctx.workbook.getSelectedRanges();
+      selection.worksheet.load('id');
+      selection.areas.load('items/address');
+      const start=selection.worksheet.getRange(ref.address.split(',')[0]).getCell(0,0);
+      start.load(geometry);
+      view.load(geometry);
+      if (desktopMac()) win.load('freezePanes,splitColumn,splitRow');
+      await ctx.sync();
+      if (!sameSelection(selection,ref) || !start.width || !start.height) return;
+      if (scrollToFrame(win,view,start)) await ctx.sync();
+    });
+  } catch { /* No scroll API in this window. The native selection remains. */ }
+}
+
 export async function selectReference(ref: CellRef, firstOnly=false) {
   return Excel.run(async ctx => {
     const sheet = ctx.workbook.worksheets.getItem(ref.sheetId);
-    const [leading, second] = ref.address.split(',', 2);
+    const display=firstOnly ? ref.address : ref.previewAddress || ref.address;
+    const [leading, second] = display.split(',', 2);
     const leadingRange = sheet.getRange(leading);
-    const first = leadingRange.getCell(0, 0);
-    const range = firstOnly ? first : second && canSelectAreas() ? sheet.getRanges(ref.address) : leadingRange;
+    const first = (display===ref.address ? leadingRange : sheet.getRange(ref.address.split(',')[0])).getCell(0,0);
+    const range = firstOnly ? first : second && canSelectAreas() ? sheet.getRanges(display) : leadingRange;
     const canScroll = Office.context.requirements.isSetSupported('ExcelApiDesktop', '1.1');
-    first.load(canScroll ? 'text,formulas,left,top,width,height' : 'text,formulas');
+    first.load(canScroll ? 'text,formulas,'+geometry+',rowCount,columnCount,hasSpill' : 'text,formulas');
     sheet.activate();
     range.select();
     await ctx.sync();
     if (canScroll) {
-      // Keep the full block selected, but scroll to its leading cell even for whole-column references.
+      // Prefer the complete block when it fits. For oversized references
+      // (including whole columns), keep the leading cell in view.
       try {
         const window = ctx.workbook.application.activeWindow;
         const visible = window.visibleRange;
+        let frame=first;
         // Scrolling an already visible cell moves it to the corner on Mac,
         // hiding row labels and column headings that explain the reference.
         if (visible) {
-          visible.load('left,top,width,height');
+          if (desktopMac()) window.load('freezePanes,splitColumn,splitRow');
+          const block=!firstOnly && leading.includes(':');
+          visible.load(geometry);
+          if (block) leadingRange.load(geometry);
           await ctx.sync();
+          const bounds=block ? leadingRange : firstOnly || !first.hasSpill ? first :
+            (await spillBounds(ctx,[first],geometry))[0];
+          if (bounds.width>0 && bounds.height>0 && bounds.width<=visible.width && bounds.height<=visible.height)
+            frame=bounds;
         }
-        if (!visible || first.left < visible.left || first.top < visible.top ||
-            first.left + first.width > visible.left + visible.width ||
-            first.top + first.height > visible.top + visible.height) {
-          window.scrollIntoView(first.left, first.top, first.width, first.height);
-          await ctx.sync();
-        }
+        if (scrollToFrame(window,visible,frame)) await ctx.sync();
       } catch {
         // The selection already succeeded. Some desktop windows cannot scroll (for example, a frozen pane).
       }

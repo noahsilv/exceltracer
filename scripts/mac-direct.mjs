@@ -14,20 +14,45 @@ import { failure, profile } from './mac-identity.mjs';
 import { validFrame } from './mac-overlay.mjs';
 import { createPaneServer } from './pane-server.mjs';
 
-const routes = ['index.html','build/pane.js','build/floating.js','build/mac-panel.js','window.html','build/dialog.js','window.css','pane.css','mac-pane.css','shortcuts.json'];
+const routes = ['index.html','build/pane.js','build/tint.js','build/preview.js','build/grid-check.js','build/floating.js','build/mac-panel.js','window.html','build/dialog.js','window.css','pane.css','mac-pane.css','shortcuts.json'];
 const addresses = ['127.0.0.1','::1'];
 
 // The packaged launcher already owns AppKit. Starting a second application
 // here can steal focus from the trace just as the first frame arrives.
 // Keep at most one outstanding frame and one replacement. The serial is
 // local to this pipe and cannot be used to authorize a workbook request.
-export function launcherOverlay(report, timeout=800) {
+// A missing-header response can be answered only on renewal. The client
+// may describe row and column sizes, never send a screen rectangle.
+function validLayout(layout) {
+  if (!Array.isArray(layout) || layout.length!==3 ||
+      !layout.every(part=>Array.isArray(part) && part.every(Number.isSafeInteger))) return false;
+  const [spec,columns,rows]=layout;
+  const [w,h,x,y,c,r,z]=spec;
+  return spec.length===7 && w>=48 && w<=16384 && h>=48 && h<=16384 &&
+    x>=8 && x<=160 && x<w && y>=8 && y<=160 && y<h && z>=10 && z<=400 &&
+    c>=1 && columns.length>0 && columns.length<=192 && c+columns.length-1<=16384 &&
+    r>=1 && rows.length>0 && rows.length<=256 && r+rows.length-1<=1048576 &&
+    [...columns,...rows].every(size=>size>=0 && size<=8192);
+}
+export function validCells(body) {
+  return body?.grid===true && typeof body.token==='string' && /^[a-f0-9]{32}$/.test(body.token) &&
+    typeof body.claim==='boolean' && Array.isArray(body.areas) && body.areas.length<=24 &&
+    (body.layout===undefined || (!body.claim && body.areas.length>0 && validLayout(body.layout))) &&
+    (!body.claim || !!body.areas.length) && body.areas.every(area=>{
+      if (!Array.isArray(area) || area.length!==5 || !area.every(Number.isSafeInteger)) return false;
+      const [r,c,lastR,lastC,kind]=area;
+      return r>=1 && r<=lastR && lastR<=1048576 && c>=1 && c<=lastC && lastC<=16384 &&
+        kind>=0 && kind<=2;
+    });
+}
+export function launcherOverlay(report, timeout=800, cellsOnly=false) {
   let owner, pending, next, serial=0, closed=false;
   function dispatch(frame) {
     const token=String(++serial);
     const timer=setTimeout(()=>finish(202),timeout);
     pending={...frame,token,timer};
-    report({event:'tint',token,value:JSON.stringify({areas:frame.areas,until:frame.until})});
+    report({event:'tint',token,value:JSON.stringify({areas:frame.areas,until:frame.until,
+      ...(cellsOnly?{grid:true,owner:frame.owner,layout:frame.layout}:{})})});
   }
   function finish(status) {
     if (!pending) return;
@@ -41,13 +66,14 @@ export function launcherOverlay(report, timeout=800) {
   return {
     update(frame) {
       if (closed) return 501;
-      if (!validFrame(frame)) return 400;
+      if (!(cellsOnly?validCells(frame):validFrame(frame))) return 400;
       const {token,claim,areas}=frame;
       if (claim && areas.length) owner=token;
       if (owner!==token) return 409;
       if (!areas.length) owner=undefined;
       return new Promise(resolve=>{
-        const item={areas,until:Date.now()+1100,resolve};
+        const item={areas,owner:token,layout:cellsOnly?frame.layout:undefined,
+          until:Date.now()+(cellsOnly?2350:1100),resolve};
         if (!pending) dispatch(item);
         else if (!areas.length) {
           // A close must remove the tint immediately, even if its preceding
@@ -64,6 +90,15 @@ export function launcherOverlay(report, timeout=800) {
     },
     input({token,value}) {
       if (!pending || token!==pending.token) return;
+      if (cellsOnly && value==='measured' && pending.layout) {finish(201);return;}
+      if (cellsOnly && typeof value==='string' &&
+          /^grid-pending,-?\d{1,6},-?\d{1,6},\d{2,5},\d{2,5}$/.test(value)) {
+        finish({status:425,viewport:value.slice('grid-pending,'.length)});return;
+      }
+      if (cellsOnly && value==='access') { finish(428);return; }
+      if (cellsOnly && value==='inactive') { finish(203);return; }
+      if (cellsOnly && value==='grid-pending') { finish(425);return; }
+      if (cellsOnly && value==='unavailable') { finish(422);return; }
       if (value==='visible' || value==='hidden') {
         finish(value==='visible' || !pending.areas.length ? 200 : 202);
       }
@@ -93,12 +128,13 @@ async function fetchLocal(host, port, ca, file) {
 // Reserve both literal loopback addresses before changing trust or Excel.
 // A busy IPv4 or IPv6 socket aborts the whole start, including on upgrade.
 export async function serveDirect({home, operation, vault, trust, port = 3000,
-    panel, overlay, stopped = () => false, catalogAction = catalog}) {
+    panel, overlay, cells, stopped = () => false, catalogAction = catalog}) {
   const identity = profile({home,vault,trust});
   const servers = [];
   function close() {
     panel?.close();
     overlay?.close();
+    cells?.close();
     for (const server of servers) if (server.listening) {
       server.close();
       server.closeAllConnections();
@@ -117,7 +153,7 @@ export async function serveDirect({home, operation, vault, trust, port = 3000,
     }
     if (!['setup','start','authorize','renew'].includes(operation)) throw failure('mode');
     for (const host of addresses) {
-      const server = createPaneServer({minVersion:'TLSv1.2',handshakeTimeout:5000},overlay,{strictLocal:true,panel});
+      const server = createPaneServer({minVersion:'TLSv1.2',handshakeTimeout:5000},overlay,{strictLocal:true,panel,cells});
       servers.push(server);
       server.maxConnections = 48;
       server.headersTimeout = 6000;
@@ -156,12 +192,12 @@ function errorName(e) { return messages.has(e.code) ? e.code : 'startup'; }
 // The launcher is the only reader. Never print key material to a terminal,
 // file, diagnostic log or command line. No helper is started by the installer.
 export async function bridge({operation, input = process.stdin, output = process.stdout,
-    host = process, start = serveDirect, options = {home:homedir()}}) {
+    host = process, start = serveDirect, options = {home:homedir()}, cellsOnly=false}) {
   if (input.isTTY || output.isTTY) throw failure('mode');
   const lines = createInterface({input});
   const report = data => output.write(JSON.stringify(data)+'\n');
   const panel=createPanelBridge(report);
-  const overlay=launcherOverlay(report);
+  const overlay=launcherOverlay(report,cellsOnly?1050:800,cellsOnly);
   let pending, session, stopping = false;
   const signals = ['SIGINT','SIGTERM','SIGHUP'];
   function stop() {
@@ -247,5 +283,7 @@ async function diagnose({vault,stopped}) {
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   const operation = process.argv[2];
-  await bridge({operation,start:operation === 'diagnose' ? diagnose : serveDirect});
+  // Always refuse old panes that supplied estimated screen coordinates.
+  await bridge({operation,cellsOnly:true,start:operation === 'diagnose' ? diagnose :
+    options=>serveDirect({...options,overlay:undefined,cells:options.overlay})});
 }

@@ -71,7 +71,196 @@ try {
   const page = await browser.newPage({ignoreHTTPSErrors:true,viewport:{width:350,height:625}});
   const errors = [];
   page.on('pageerror', e=>errors.push(e.message));
-  const host = await readFile(new URL('./office-double.js', import.meta.url),'utf8');
+  const rawHost = await readFile(new URL('./office-double.js', import.meta.url),'utf8');
+  // Retain the selection-only regression run. A separate clean profile below
+  // exercises the default behavior without setting any color preference.
+  const host=rawHost+'\nlocalStorage.setItem("formulaTrace.autoColors","off");';
+  const startup=await browser.newPage({ignoreHTTPSErrors:true});
+  try {
+    await startup.route('https://appsforoffice.microsoft.com/**',r=>r.fulfill({
+      contentType:'text/javascript',body:rawHost+`
+        window.allowColors=true;
+        window.visible=false;
+        window.active='Blank!A1';
+        window.activeSheet='Blank';
+        Object.defineProperty(document,'hidden',{configurable:true,get:()=>!window.visible});
+      `
+    }));
+    await startup.goto('https://localhost:'+server.port);
+    await startup.waitForFunction(()=>!!window.commands.TraceInputs && !!window.commands.ReturnCell);
+    assert.equal(await startup.evaluate(()=>colorRules.length),0,'runtime warm-up must not format a workbook');
+    const rules=()=>startup.evaluate(()=>colorRules.map(rule=>[rule.key,rule.custom.format.fill.color]));
+    for (const [command,direction] of [['TraceInputs','precedents'],['TraceUsers','dependents']]) {
+      await startup.evaluate(cmd=>commands[cmd](),command);
+      assert.deepEqual(await rules(),[['Blank!A1','#F9BED2']]);
+      assert.ok((await startup.locator('#status').textContent()).includes('No direct '+direction));
+      assert.equal(await startup.locator('#tint').textContent(),'Clear colors');
+      await startup.keyboard.press('Escape');
+      await startup.waitForFunction(()=>!window.visible && !colorRules.length && window.active==='Blank!A1');
+    }
+    await startup.evaluate(()=>{manualSelection('Blank!B2');return commands.TraceInputs();});
+    assert.deepEqual(await rules(),[['Blank!B2','#F9BED2']]);
+    await startup.keyboard.press('ArrowDown');
+    await startup.waitForFunction(()=>window.active==='Blank!D4' && colorRules.length===2);
+    assert.deepEqual(await rules(),[['Blank!B2','#F9BED2'],['Blank!D4','#ACD9FF']]);
+    await startup.locator('#tint').click();
+    await startup.waitForFunction(()=>!colorRules.length && document.querySelector('#tint').textContent==='Color cells');
+    await startup.keyboard.press('ArrowDown');
+    await startup.waitForFunction(()=>window.active==='Blank!F7');
+    assert.deepEqual(await rules(),[]);
+    await startup.keyboard.press('Escape');
+    await startup.waitForFunction(()=>!window.visible && window.active==='Blank!B2');
+    await startup.evaluate(()=>commands.TraceInputs());
+    assert.deepEqual(await rules(),[['Blank!B2','#F9BED2']],'clearing one trace must not disable the next');
+    await startup.locator('#trace-colors summary').click();
+    await startup.locator('#auto-color').uncheck();
+    await startup.waitForFunction(()=>!colorRules.length && localStorage.getItem('formulaTrace.autoColors')==='off');
+    await startup.locator('#close').click();
+    await startup.waitForFunction(()=>!window.visible);
+    await startup.reload();
+    await startup.waitForFunction(()=>!!window.commands.TraceUsers && !!window.commands.ReturnCell);
+    await startup.evaluate(()=>commands.TraceInputs());
+    assert.deepEqual(await rules(),[],'the deliberate opt-out survives a new workbook runtime');
+    await startup.locator('#trace-colors summary').click();
+    await startup.locator('#auto-color').check();
+    await startup.waitForFunction(()=>colorRules.length===1);
+    await startup.locator('#close').click();
+    await startup.waitForFunction(()=>!window.visible && !colorRules.length);
+    const frames=[];
+    let localReply=428;
+    await startup.route('**/cell-preview',route=>{
+      frames.push(route.request().postDataJSON());
+      const status=localReply;
+      if (status===425) localReply=200;
+      return route.fulfill({status,body:''});
+    });
+    for (const key of ['testAutoSave','testReadOnly']) {
+      await startup.evaluate(flag=>{window[flag]=true;return commands.TraceInputs();},key);
+      assert.deepEqual(await rules(),[]);
+      assert.equal(await startup.locator('#tint').textContent(),'Color cells');
+      assert.match(await startup.locator('#status').textContent(),/Using Excel selection/);
+      await startup.keyboard.press('Escape');
+      await startup.waitForFunction(()=>!window.visible);
+      await startup.evaluate(flag=>{window[flag]=false;},key);
+    }
+    localReply=425;
+    const firstLocal=frames.length;
+    await startup.evaluate(()=>{
+      window.testAutoSave=true; window.allowColors=false; manualSelection('Blank!B2');
+      return commands.TraceInputs();
+    });
+    const hasLocal=async()=>{
+      await startup.waitForFunction(()=>document.getElementById('tint').textContent==='Clear colors' &&
+        document.getElementById('status').textContent.includes('Local colors'));
+      assert.deepEqual(await rules(),[]);
+    };
+    await hasLocal();
+    assert.deepEqual(await startup.evaluate(()=>window.layoutRefreshes),[[0,0,0,0]]);
+    assert.deepEqual(frames[firstLocal+1],{...frames[firstLocal],claim:false});
+    assert.deepEqual(frames.at(-1).areas,[[2,2,2,2,1]]);
+    // No visibility or focus event is sent to this docked WebView.
+    const beforePause=frames.at(-1);
+    localReply=203;
+    await startup.waitForFunction(()=>document.getElementById('tint').textContent==='Color cells');
+    localReply=200;
+    await hasLocal();
+    assert.equal(frames.at(-1).token,beforePause.token);
+    assert.equal(frames.at(-1).claim,false);
+    console.log('Local color returned after a missed Excel focus notification without taking over another trace.');
+    for(const address of ['D4','F7','H4:J5']) {
+      await startup.keyboard.press('ArrowDown');
+      await startup.waitForFunction(address=>window.active==='Blank!'+address,address);
+      await startup.waitForFunction(()=>document.getElementById('tint').textContent==='Clear colors');
+      await hasLocal();
+    }
+    await startup.waitForFunction(()=>document.getElementById('step').textContent.includes('H4:J5'));
+    assert.deepEqual(frames.at(-1).areas,[[2,2,2,2,1],[4,8,5,10,0]]);
+    await startup.evaluate(()=>{window.visible=false;document.dispatchEvent(new Event('visibilitychange'));});
+    await startup.waitForFunction(()=>document.getElementById('tint').textContent==='Color cells');
+    assert.deepEqual(frames.at(-1).areas,[]);
+    await startup.evaluate(()=>{window.visible=true;document.dispatchEvent(new Event('visibilitychange'));});
+    await hasLocal();
+    assert.deepEqual(frames.at(-1).areas,[[2,2,2,2,1],[4,8,5,10,0]]);
+    await startup.keyboard.press('Escape');
+    await startup.waitForFunction(()=>!window.visible);
+    await startup.evaluate(()=>{manualSelection('Blank!D4');return commands.TraceUsers();});
+    await startup.keyboard.press('ArrowDown');
+    await startup.waitForFunction(()=>window.active==='Blank!B2' && document.getElementById('step').textContent.includes('Dependent'));
+    await hasLocal();
+    assert.deepEqual(frames.at(-1).areas,[[4,4,4,4,1],[2,2,2,2,2]]);
+    await startup.keyboard.press('Escape');
+    await startup.waitForFunction(()=>!window.visible);
+    assert.deepEqual(frames.at(-1).areas,[]);
+    await startup.evaluate(()=>{window.testAutoSave=false;window.allowColors=true;});
+    // Switch modes with a live two-color preview. The same trace has
+    // to shed its old rules first, even if permission later disappears.
+    await startup.evaluate(()=>{manualSelection('Blank!B2');return commands.TraceInputs();});
+    await startup.keyboard.press('ArrowDown');
+    await startup.waitForFunction(()=>window.active==='Blank!D4' && colorRules.length===2);
+    await startup.evaluate(()=>{window.testAutoSave=true;return changeAutoSave();});
+    await hasLocal();
+    assert.deepEqual(frames.at(-1).areas,[[2,2,2,2,1],[4,4,4,4,0]]);
+    await startup.evaluate(()=>{window.allowColors=false;});
+    localReply=422;
+    await startup.keyboard.press('ArrowDown');
+    await startup.waitForFunction(()=>window.active==='Blank!F7' &&
+      document.getElementById('status').textContent.includes('Headers unavailable'));
+    assert.deepEqual(await rules(),[]);
+    localReply=200;
+    await startup.keyboard.press('ArrowDown');
+    await startup.waitForFunction(()=>window.active==='Blank!H4:J5');
+    await hasLocal();
+    assert.deepEqual(frames.at(-1).areas,[[2,2,2,2,1],[4,8,5,10,0]]);
+    await startup.evaluate(()=>{window.testAutoSave=false;window.allowColors=true;return changeAutoSave();});
+    await startup.waitForFunction(()=>colorRules.length===2);
+    assert.deepEqual(frames.at(-1).areas,[]);
+    assert.deepEqual(await rules(),[['Blank!B2','#F9BED2'],['Blank!H4:J5','#ACD9FF']]);
+    if (!(await startup.locator('#local-color').isVisible())) await startup.locator('#trace-colors summary').click();
+    await startup.locator('#local-color').check();
+    await hasLocal();
+    await startup.locator('#close').click();
+    await startup.waitForFunction(()=>!window.visible);
+    await startup.reload();
+    await startup.waitForFunction(()=>!!window.commands.TraceInputs && !!window.commands.ReturnCell);
+    await startup.evaluate(()=>{window.allowColors=false;manualSelection('Blank!B2');return commands.TraceInputs();});
+    await hasLocal();
+    assert.equal(await startup.locator('#local-color').isChecked(),true);
+    if (!(await startup.locator('#local-color').isVisible())) await startup.locator('#trace-colors summary').click();
+    await startup.locator('#check-grid').click();
+    await startup.waitForFunction(()=>document.getElementById('grid-detail').textContent.includes('Horizontal'));
+    assert.doesNotMatch(await startup.locator('#grid-detail').textContent(),/Blank|B2|SUM\(/);
+    await startup.evaluate(()=>manualSelection('Blank!D4'));
+    await startup.waitForFunction(()=>document.getElementById('step').textContent.includes('Grid selection'));
+    assert.deepEqual(frames.at(-1).areas,[]);
+    // A simulated worksheet event does not move browser focus. Chromium
+    // keeps it on Check grid, where arrows scroll the settings. Explicitly
+    // return to the outline before testing the trace's arrow shortcut.
+    const previousFocus=await startup.evaluate(()=>document.activeElement?.id || document.activeElement?.tagName);
+    await startup.locator('#rows tr[aria-current="true"]').focus();
+    await startup.keyboard.press('ArrowDown');
+    await startup.waitForFunction(()=>window.active==='Blank!D4' &&
+      document.getElementById('step').textContent.includes('Precedent'));
+    await hasLocal();
+    assert.deepEqual(frames.at(-1).areas,[[2,2,2,2,1],[4,4,4,4,0]]);
+    console.log('Grid recovery resumed at D4 after returning from',previousFocus);
+    await startup.evaluate(()=>{window.allowColors=true;});
+    if (!(await startup.locator('#local-color').isVisible())) await startup.locator('#trace-colors summary').click();
+    await startup.locator('#local-color').uncheck();
+    await startup.waitForFunction(()=>colorRules.length===2);
+    await startup.locator('#close').click();
+    await startup.waitForFunction(()=>!window.visible && !colorRules.length);
+    assert.equal(await startup.evaluate(()=>window.formatAccesses),0);
+    console.log('Live AutoSave changes released the old preview. Unavailable headers added no rules, and local colors recovered on the next reference.');
+    console.log('AutoSave local-only preview passed for both directions, six empty cells, deactivation, Escape and no workbook formatting.');
+    await startup.evaluate(()=>{manualSelection('Blank!D4');return commands.TraceUsers();});
+    await startup.keyboard.press('ArrowDown');
+    await startup.waitForFunction(()=>window.active==='Blank!B2' && colorRules.length===2);
+    assert.deepEqual(await rules(),[['Blank!D4','#F9BED2'],['Blank!B2','#AEECC4']]);
+    await startup.keyboard.press('Escape');
+    await startup.waitForFunction(()=>!window.visible && window.active==='Blank!D4' && !colorRules.length);
+    assert.equal(await startup.evaluate(()=>window.formatAccesses),0);
+    console.log('Automatic color passed on a blank source, empty references, dependents, Escape, opt-out and safe fallbacks.');
+  } finally { await startup.close(); }
   // Hold the pane module while the host dispatches the first shortcut. The
   // request must survive startup and open the right list exactly once.
   for (const [id,last] of [['TraceInputs','Debt!B4'],['TraceUsers','Debt!B7']]) {
@@ -79,7 +268,7 @@ try {
     const {promise,resolve}=Promise.withResolvers();
     try {
       await fresh.route('https://appsforoffice.microsoft.com/**',route=>route.fulfill({
-        contentType:'text/javascript',body:host+'\nwindow.visible=false;window.showCount=0;'+
+        contentType:'text/javascript',body:rawHost+'\nwindow.allowColors=true;window.visible=false;window.showCount=0;'+
           'Office.addin.showAsTaskpane=async()=>{window.showCount++;hostVisibility(true);};'
       }));
       await fresh.route('**/build/pane.js',async route=>{await promise;await route.continue();});
@@ -89,9 +278,10 @@ try {
       resolve();
       await fresh.evaluate(()=>firstAction);
       assert.equal(await fresh.evaluate(()=>window.showCount),1);
+      assert.deepEqual(await fresh.evaluate(()=>colorRules.map(r=>r.key)),['Summary!B2']);
       assert.equal(await fresh.locator('#rows tr').last().locator('td').last().textContent(),last);
       await fresh.keyboard.press('Escape');
-      await fresh.waitForFunction(()=>!window.visible && window.active==='Summary!B2');
+      await fresh.waitForFunction(()=>!window.visible && window.active==='Summary!B2' && !colorRules.length);
     } finally { resolve();await fresh.close(); }
   }
   await page.route('https://appsforoffice.microsoft.com/**', route=>route.fulfill({contentType:'text/javascript',body:host}));
@@ -119,13 +309,13 @@ try {
       document.querySelector('#step').textContent.includes(target),address);
   }
   await page.evaluate(()=>commands.TraceInputs());
-  await page.waitForFunction(()=>document.querySelector('#tint').dataset.mode==='colored');
-  assert.deepEqual(areas,[[85,279,45,18,1]]);
+  await page.waitForFunction(()=>document.querySelector('#tint').dataset.mode==='selection');
+  assert.deepEqual(areas,[]);
   await step('ArrowDown','Cash Flow!B4');
   await checkDisclosure(page,['true','false','false']);
   await verifyVisuals(page,'pane','selection');
-  await page.waitForFunction(()=>document.querySelector('#tint').dataset.mode==='colored');
-  assert.deepEqual(areas,[[85,279,45,18,0]]);
+  assert.equal(await page.locator('#tint').textContent(),'Color cells');
+  assert.deepEqual(areas,[]);
   await step('ArrowDown','Debt!B4');
   await step('ArrowUp','Cash Flow!B4');
   const leavesCommandQToHost = await page.evaluate(() =>
@@ -302,8 +492,7 @@ try {
     await page.waitForFunction(()=>window.active==='Map example!E4,B4' &&
       document.querySelectorAll('#rows .highlighted').length===2);
     assert.deepEqual(await page.locator('#formula mark').allTextContents(),['E4','B4']);
-    await page.waitForFunction(()=>document.querySelector('#tint').dataset.mode==='colored');
-    assert.deepEqual(areas.map(rect=>rect[4]),[1,0,0]);
+    assert.deepEqual(areas,[],'Excel selects both links without a screen overlay');
   }
   await page.evaluate(()=>{manualSelection('Map example!G6');return commands.TraceInputs();});
   await highlight();
@@ -504,6 +693,114 @@ try {
   assert.deepEqual(await locations(),['Group demo!A2','North Team!D1:D103']);
   await page.keyboard.press('Escape');
   await closedAt('Group demo!A2');
+  // Native spill selection must not change the logical cell used by Enter.
+  await page.evaluate(()=>{manualSelection('Spill!F2');return commands.TraceInputs();});
+  await page.keyboard.press('ArrowDown');
+  await page.waitForFunction(()=>window.active==='Spill!B2:C4' && document.querySelector('#step').textContent.includes('Spill!B2'));
+  await page.keyboard.press('ArrowDown');
+  await page.waitForFunction(()=>window.active==='Spill!B2:C4' && document.querySelector('#step').textContent.includes('Spill!C4'));
+  await page.keyboard.press('Enter');
+  await closedAt('Spill!C4');
+  await page.evaluate(()=>commands.TraceInputs());
+  await page.waitForFunction(()=>window.active==='Spill!B2:C4');
+  await page.keyboard.press('Escape');
+  await closedAt('Spill!C4');
+  await page.evaluate(()=>{
+    window.allowColors=true;
+    manualSelection('Spill!F2');
+    return commands.TraceInputs();
+  });
+  await page.locator('#tint').click();
+  await page.waitForFunction(()=>colorRules.length===1 && document.querySelector('#tint').textContent==='Clear colors');
+  await page.keyboard.press('ArrowDown');
+  await page.waitForFunction(()=>colorRules.length===2 && window.active==='Spill!B2:C4');
+  assert.deepEqual(await page.evaluate(()=>colorRules.map(r=>[r.key,r.custom.format.fill.color])),
+    [['Spill!F2','#F9BED2'],['Spill!B2:C4','#ACD9FF']]);
+  assert.deepEqual(await page.evaluate(()=>colorRules.map(r=>r.custom.format.font.color)),['#102033','#102033']);
+  const normalSize=page.viewportSize();
+  await page.setViewportSize({width:304,height:242});
+  await page.evaluate(()=>{
+    document.querySelector('#formula').textContent='=B2+C4+SUM(P28:Q29)+SUM(T36:U38)+SUM(Summary!B2:B4)';
+  });
+  await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+  assert.ok(await page.evaluate(()=>window.scrollY===0 &&
+    ['tint','close','status'].every(id=>document.getElementById(id).getBoundingClientRect().bottom<=innerHeight+1)),
+    'show the color controls and save warning in a short docked pane');
+  await page.setViewportSize(normalSize);
+  await page.evaluate(()=>colorRules.forEach((rule,i)=>{rule.id='renumbered-'+i;}));
+  await page.keyboard.press('ArrowDown');
+  await page.waitForFunction(()=>window.active==='Spill!B2:C4' && document.querySelector('#step').textContent.includes('Spill!C4'));
+  assert.equal(await page.evaluate(()=>colorRules.length),2,'do not stack rules when stepping inside a spill');
+  await page.keyboard.press('h');
+  await page.waitForFunction(()=>window.active==='Spill!B2:C4' && colorRules.length===2 &&
+    document.querySelector('#step').textContent==='Spill!B2:C4 highlighted');
+  await page.keyboard.press('h');
+  await page.waitForFunction(()=>colorRules.length===2 && document.querySelector('#step').textContent.includes('Spill!C4'));
+  await page.locator('#tint').click();
+  await page.waitForFunction(()=>!colorRules.length && document.querySelector('#tint').textContent==='Color cells');
+  await page.locator('#tint').click();
+  await page.waitForFunction(()=>colorRules.length===2);
+  await page.evaluate(()=>manualSelection('Spill!F2'));
+  await page.waitForFunction(()=>!colorRules.length && document.querySelector('#step').textContent.includes('Grid selection'));
+  assert.equal(await page.locator('#tint').getAttribute('aria-pressed'),'false');
+  assert.equal(await page.locator('#tint').textContent(),'');
+  await page.keyboard.press('Escape');
+  await closedAt('Spill!F2');
+  await page.evaluate(()=>commands.TraceInputs());
+  assert.equal(await page.locator('#tint').textContent(),'Color cells');
+  await page.keyboard.press('ArrowDown');
+  await page.waitForFunction(()=>window.active==='Spill!B2:C4');
+  await page.locator('#tint').click();
+  await page.waitForFunction(()=>colorRules.length===2);
+  await page.keyboard.press('Escape');
+  await closedAt('Spill!F2');
+  assert.equal(await page.evaluate(()=>colorRules.length),0);
+  await page.evaluate(()=>{window.allowColors=false;});
+  console.log('Excel-native spill preview, original-cell Enter/Escape and scoped color cleanup passed.');
+
+  // Opening a collapsed detail or a normally hidden sheet must be temporary.
+  // Cover a navigation change, Esc, a grid click and Excel's own close button.
+  await page.evaluate(()=>{
+    hiddenSheets.add('Cash Flow');
+    hiddenRows.add('Cash Flow!3');
+    hiddenColumns.add('Cash Flow!1');
+    hiddenRows.add('Cash Flow!7');
+    manualSelection('Summary!B2');
+    return commands.TraceInputs();
+  });
+  const restored=()=>page.waitForFunction(()=>hiddenSheets.has('Cash Flow') &&
+    hiddenRows.has('Cash Flow!3') && hiddenRows.has('Cash Flow!7') && hiddenColumns.has('Cash Flow!1'));
+  const revealed=async()=>{
+    await step('ArrowDown','Cash Flow!B4');
+    assert.deepEqual(await page.evaluate(()=>[...hiddenRows]),['Cash Flow!7']);
+    assert.equal(await page.evaluate(()=>hiddenColumns.size+hiddenSheets.size),0);
+    assert.match(await page.locator('#status').textContent(),/before saving/);
+  };
+  await revealed();
+  await step('ArrowDown','Debt!B4');
+  await restored();
+  await step('ArrowUp','Cash Flow!B4');
+  await page.keyboard.press('Escape');
+  await closedAt('Summary!B2');
+  await restored();
+  await page.evaluate(()=>commands.TraceInputs());
+  await revealed();
+  await page.keyboard.press('Enter');
+  await closedAt('Summary!B2');
+  await restored();
+  await page.evaluate(()=>commands.TraceInputs());
+  await revealed();
+  await page.evaluate(()=>manualSelection('Debt!B2'));
+  await restored();
+  assert.equal(await page.evaluate(()=>window.active),'Debt!B2');
+  await page.evaluate(()=>commands.ReturnCell());
+  await closedAt('Summary!B2');
+  await page.evaluate(()=>commands.TraceInputs());
+  await revealed();
+  await page.evaluate(()=>hostVisibility(false));
+  await restored();
+  await page.evaluate(()=>{hiddenRows.clear();hiddenColumns.clear();hiddenSheets.clear();});
+  console.log('Pane restored mixed hidden details and hidden sheet on navigation, grid click, Escape and host close.');
 
   // Keep the branch open and its source formula correct while toggling
   // the optional expression view. The sibling remains keyboard accessible.

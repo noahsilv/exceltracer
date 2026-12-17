@@ -2,6 +2,7 @@
 body {margin:0} main {padding:8px;display:grid;gap:6px;} nav,footer,#options {display:flex;gap:5px;flex-wrap:wrap} footer {justify-content:flex-end}
 #options{align-items:center;justify-content:space-between} nav button{flex:auto} #options button{font-size:12px;padding-inline:5px}
 #tint{margin-right:auto;align-self:center;font-size:11px;color:#405366}
+#tint:empty{visibility:hidden}
 #tint[data-mode=colored]::before{content:"";display:inline-block;margin-right:4px;width:8px;height:8px;background:#ffda48;border:1px solid #bf7410;border-radius:2px}
 button,summary {font:inherit;cursor:pointer} button {padding:3px 9px;border:1px solid #a7b1bd;border-radius:3px;background:#fff;color:inherit}
 button[aria-pressed=true]{background:#d6e7fb;border-color:#638ac0} button:focus-visible,summary:focus-visible{outline:2px solid #2463a1} button:disabled{opacity:.5}

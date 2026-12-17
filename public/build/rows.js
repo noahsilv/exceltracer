@@ -46,7 +46,7 @@ function covers(area, parts) {
     const ordered = parts.slice().sort((a, b) => a.left - b.left);
     const cuts = new Set([area.top, ...parts.flatMap(p => [p.top, p.bottom + 1])]);
     for (const y of cuts) {
-        if (y > area.bottom)
+        if (y < area.top || y > area.bottom)
             continue;
         let next = area.left;
         for (const part of ordered) {
@@ -63,6 +63,21 @@ function covers(area, parts) {
     }
     return true;
 }
+// Excel may merge adjacent cells, split a multi-range selection or
+// spell A:A as A1:A1048576. Compare the actual union in both directions
+// so a missing interior cell can never be mistaken for the same target.
+export function sameAreas(left, right) {
+    const a = plain(left).split(',').sort(), b = plain(right).split(',').sort();
+    if (a.join(',') === b.join(','))
+        return true;
+    if (a.length > 24 || b.length > 24)
+        return false;
+    const rectangles = (list) => list.map(bounds).filter((box) => !!box);
+    const one = rectangles(a), two = rectangles(b);
+    return one.length === a.length && two.length === b.length &&
+        one.every(part => covers(part, two)) && two.every(part => covers(part, one));
+}
+export const validArea = (address) => !!bounds(address);
 const label = (box) => cellName(box.left, box.top) + ':' + cellName(box.right, box.bottom);
 const sheetOf = (row) => row.location.slice(0, row.location.lastIndexOf('!'));
 function groupRange(row, box) {

@@ -75,9 +75,15 @@ export async function testLongFormula(pane,getView,kind,nativeAction) {
     return f.scrollTop===50 && target.scrollTop===65 && list.scrollTop===current;
   }),true);
   if (nativeAction) {
-    await wait(()=>document.getElementById('tint').dataset.mode==='colored');
+    const lastColor=async()=>{
+      await wait(()=>document.getElementById('tint').dataset.mode==='colored');
+      assert.deepEqual(await pane.evaluate(()=>colorRules.map(r=>[r.key,r.custom.format.fill.color])),
+        [['Forecast cash flow (North East)!A198','#ACD9FF']]);
+    };
+    await lastColor();
     nativeAction('pause-tint');
     await wait(()=>!document.getElementById('tint').textContent);
+    await pane.waitForFunction(()=>colorRules.length===0,undefined,{timeout:4000});
     assert.deepEqual(await view.evaluate(()=>['formula','target-formula'].map(id=>document.getElementById(id).scrollTop)),[50,65]);
     // Scrolling to an unchecked region while the window is hidden must not
     // issue new Excel requests. Reopening resumes at that exact interval.
@@ -91,7 +97,7 @@ export async function testLongFormula(pane,getView,kind,nativeAction) {
     assert.ok(middle.endsWith('!A149'));
     assert.equal(await pane.evaluate(key=>window.childCounts.some(([address])=>address===key),middle),false);
     nativeAction('resume-tint');
-    await wait(()=>document.getElementById('tint').dataset.mode==='colored');
+    await lastColor();
     await pane.waitForFunction(key=>window.childCounts.some(([address])=>address===key),middle,{timeout:4000});
     assert.equal(await pane.evaluate(()=>window.active.endsWith('!A198')),true,'a disclosure check must not select the cell');
     await view.evaluate(()=>{const list=document.getElementById('scroll');list.scrollTop=list.scrollHeight;});
@@ -135,6 +141,7 @@ export async function testLongFormula(pane,getView,kind,nativeAction) {
   });
   await Promise.all([escape,closed]);
   await pane.waitForFunction(()=>!window.visible && window.active==='Summary!B2',undefined,{timeout:5000});
+  assert.equal(await pane.evaluate(()=>colorRules.length),0,'closing must remove all preview rules');
   assert.equal(await pane.evaluate(()=>window.formatAccesses),0);
   console.log(kind+' passed 8,192 characters, 198 references, separate scroll regions, Up, Home and Escape.');
 }

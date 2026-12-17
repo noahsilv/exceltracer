@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import issuer from '../portable/certificate.cjs';
-import { bridge, launcherOverlay, serveDirect } from '../scripts/mac-direct.mjs';
+import { bridge, launcherOverlay, serveDirect, validCells } from '../scripts/mac-direct.mjs';
 import { directFolder, inspectLeaf, macTrust, profile } from '../scripts/mac-identity.mjs';
 import { catalog } from '../scripts/mac-catalog.mjs';
 
@@ -255,6 +255,63 @@ test('trust arguments are user-only SSL, exact localhost, deletion by full finge
   assert.deepEqual(calls[1],['verify-cert','-c',file,'-p','ssl','-n','localhost','-L','-q']);
   assert.deepEqual(calls[3],['delete-certificate','-t','-Z',hash,chain]);
   assert.ok(!active);
+});
+
+test('local AutoSave colors accept only bounded grid cells and reject stale or cross-workbook replies',async()=>{
+  const sent=[],overlay=launcherOverlay(msg=>sent.push(msg),500,true);
+  const token='e'.repeat(32);
+  const frame={grid:true,token,claim:true,areas:[[2,2,2,2,1],[4,8,5,10,0]]};
+  assert.ok(validCells(frame));
+  assert.ok(validCells({...frame,areas:[[1,1,1048576,16384,2]]}));
+  for (const patch of [{grid:false},{areas:[]},{areas:[[4,3,1,2,2]]},{areas:[[2,2,2,2,3]]},
+    {areas:[[0,1,3,3,0]]},{areas:[[1,1,1,16385,0]]},{areas:[[1,1,1048577,1,0]]},
+    {areas:[[1,1.5,3,3,0]]},{areas:[['A1',2,3,4,0]]},{areas:Array(25).fill([1,1,1,1,1])}]) {
+    assert.equal(overlay.update({...frame,...patch}),400);
+  }
+  const first=overlay.update({...frame,value:'never forward',sheetName:'Private'});
+  const payload=JSON.parse(sent[0].value);
+  assert.deepEqual(Object.keys(payload).sort(),['areas','grid','owner','until']);
+  assert.deepEqual(payload.areas,frame.areas);
+  assert.equal(payload.owner,token);
+  assert.ok(payload.until>Date.now() && payload.until<=Date.now()+2350);
+  overlay.input({token:'stale',value:'visible'});
+  overlay.input({token:sent[0].token,value:'access'});
+  assert.equal(await first,428);
+  const cold=overlay.update(frame);
+  overlay.input({token:sent.at(-1).token,value:'grid-pending'});
+  assert.equal(await cold,425);
+  const recovered=overlay.update({...frame,claim:false});
+  assert.equal(JSON.parse(sent.at(-1).value).owner,token);
+  overlay.input({token:sent.at(-1).token,value:'visible'});
+  assert.equal(await recovered,200);
+  const layout=[[500,251,23,22,1,1,100],Array(9).fill(53),Array(16).fill(15)];
+  assert.ok(!validCells({...frame,layout}));
+  for (const bad of [[],[[],[],[]],[layout[0],[Infinity],[15]],
+    [layout[0],[null],[15]], [layout[0],[-1],[15]], [layout[0],['formula'],[15]],
+    [layout[0],Array(193).fill(2),[15]], [layout[0],[3],Array(257).fill(1)],
+    [[500,251,23,22,16384,1,100],[53,53],[15]],
+    [[500,251,23,22,1,1048576,100],[53],[15,15]],
+    [[500,251,23,22,50,1,401],[53],[15]]]) {
+    assert.equal(overlay.update({...frame,claim:false,layout:bad}),400);
+  }
+  const scoped=overlay.update({...frame,claim:false});
+  overlay.input({token:sent.at(-1).token,value:'grid-pending,12,222,500,251'});
+  assert.deepEqual(await scoped,{status:425,viewport:'12,222,500,251'});
+  const sized=overlay.update({...frame,claim:false,layout,arbitrary:'never passed'});
+  const nextBody=JSON.parse(sent.at(-1).value);
+  assert.deepEqual(nextBody.layout,layout);
+  assert.deepEqual(Object.keys(nextBody).sort(),['areas','grid','layout','owner','until']);
+  overlay.input({token:sent.at(-1).token,value:'measured'});
+  assert.equal(await sized,201);
+  const inactive=overlay.update({...frame,claim:false});
+  overlay.input({token:sent.at(-1).token,value:'inactive'});
+  assert.equal(await inactive,203);
+  const next=overlay.update({...frame,token:'f'.repeat(32)});
+  assert.equal(overlay.update({...frame,claim:false}),409);
+  assert.equal(overlay.update({...frame,claim:false,areas:[]}),409);
+  overlay.input({token:sent.at(-1).token,value:'unavailable'});
+  assert.equal(await next,422);
+  overlay.close();
 });
 
 test('cold tint uses the existing app and only acknowledges the matching frame',async()=>{

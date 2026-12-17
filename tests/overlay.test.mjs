@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { createMacOverlay, validFrame } from '../scripts/mac-overlay.mjs';
 import { createPaneServer } from '../scripts/pane-server.mjs';
 import issuer from '../portable/certificate.cjs';
-import { screenAreas, intersect } from '../public/build/tint.js';
+import {readFileSync} from 'node:fs';
 
 const source='a'.repeat(32), other='b'.repeat(32);
 const frame={token:source,claim:true,areas:[[231,289,100,15,0]]};
@@ -73,22 +73,17 @@ test('HTTPS overlay endpoint only accepts small same-origin JSON posts',async t=
   assert.deepEqual(received,[frame]);
 });
 
-test('convert only the selected cells and visible source into clipped Mac rectangles',async()=>{
-  const view={left:100,top:30,width:200,height:160,load(){}};
-  const active={left:120,top:75,width:55,height:15,address:"'Debt'!B4"};
-  const root={left:265,top:50,width:80,height:15,load(){}};
-  const otherSheet={sheetId:'Summary',address:'B2'}, ref={sheetId:'Debt',address:'B4'};
-  const selected={worksheet:{id:'Debt',load(){},getRange(){return root;}},areas:{items:[active],load(){}}};
-  const win={load(){},visibleRange:view,pointsToScreenPixelsX:x=>({value:(x-view.left)*2+35}),
-    pointsToScreenPixelsY:y=>({value:(y-view.top)*2+244})};
-  globalThis.Excel={run:fn=>fn({workbook:{application:{activeWindow:win},
-    getSelectedRanges:()=>selected},sync:async()=>{}})};
-  assert.deepEqual(await screenAreas({ref,source:otherSheet,atSource:false}),[[75,334,110,30,0]]);
-  assert.deepEqual(await screenAreas({ref,source:{sheetId:'Debt',address:'C5'},atSource:false}),
-    [[365,284,70,30,1],[75,334,110,30,0]]);
-  assert.deepEqual(await screenAreas({ref,source:ref,atSource:true}),[[75,334,110,30,1]]);
-  assert.deepEqual(await screenAreas({ref:otherSheet,atSource:true}),[]);
-  assert.equal(intersect(view,{left:1,top:30,width:10,height:50}),undefined);
-  win.split=true;
-  assert.deepEqual(await screenAreas({ref,atSource:false}),[]);
+test('the installed pane never posts Mac rectangles, including after scrolling',()=>{
+  for (const script of ['pane','tint','preview','excel']) {
+    const code=readFileSync(new URL('../public/build/'+script+'.js',import.meta.url),'utf8');
+    assert.doesNotMatch(code,/pointsToScreenPixels|['"]\/highlight['"]/);
+  }
+});
+
+test('the manual grid check only displays layout information locally',()=>{
+  const code=readFileSync(new URL('../public/build/grid-check.js',import.meta.url),'utf8');
+  assert.doesNotMatch(code,/fetch|XMLHttpRequest|sendBeacon|postMessage|WebSocket|localStorage|\.formulas|\.values|\.address|\.select\(/);
+  const pane=readFileSync(new URL('../public/build/pane.js',import.meta.url),'utf8');
+  assert.equal(pane.match(/checkGrid\(/g)?.length,1);
+  assert.match(pane,/byId\('grid-detail'\)\.textContent = await checkGrid\(\)/);
 });

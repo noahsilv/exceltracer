@@ -35,6 +35,17 @@ Click Open sample in Excel. Select Summary!B2 and press Control+Q. Down
 previews Cash Flow!B4 (150) and then Debt!B4 (100). Escape returns to B2.
 Control+Shift+Q shows the two B7 dependents. Command+Q quits Excel.
 
+Trace colors start automatically. On AutoSaved files, open the Formula
+Trace Mac app and choose Enable local colors. If permitted, approve
+Accessibility so Formula Trace can read the Excel Name Box and visible
+headers. Colors stay on your Mac. If the location is uncertain, Excel
+shows its own selection. AutoSave stays on and no color rule is added.
+In a newly opened frozen sheet, Excel can take longer to report its grid.
+If color is missing, check View → Headings. Switch away and back to Excel,
+then try Trace colors → Check grid in the right pane.
+With AutoSave off, close the trace before saving. Temporary formatting
+and opened groups can be saved if the trace is still active.
+
 In the explorer, use Open traces in → Right pane or Floating window.
 The setting moves your current trace, keeping the selection and expanded
 rows. Both shortcuts remember the choice when local storage is available.
