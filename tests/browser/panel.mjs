@@ -75,7 +75,7 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
         const win=child=await context.newPage();
         opens.push(win);
         record(win);
-        await win.setViewportSize({width:580,height:180});
+        await win.setViewportSize({width:464,height:250});
         await win.exposeFunction('toPanel',value=>relay.input({token:event.token,value}));
         await win.evaluate(()=>{
           Object.defineProperty(window,'webkit',{value:{messageHandlers:{formulaTracePanel:{
@@ -136,7 +136,7 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
     const colors=[];
     for(const scheme of ['dark','light']) {
       await child.emulateMedia({colorScheme:scheme});
-      await child.setViewportSize({width:480,height:160});
+      await child.setViewportSize({width:464,height:160});
       await child.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
       colors.push(await child.evaluate(()=>{
         const s=selector=>document.querySelector(selector).getBoundingClientRect();
@@ -151,7 +151,7 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
       }));
     }
     for (const i of [0,1]) assert.notEqual(colors[0][i],colors[1][i]);
-    await child.setViewportSize({width:580,height:180});
+    await child.setViewportSize({width:464,height:250});
     await child.locator('#rows tr').first().click();
     await child.keyboard.press('ArrowDown');
     await active('Cash Flow!B4');
@@ -576,7 +576,7 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
     await testLongFormula(pane,async()=>{await opened();return child;},'Mac panel',
       action=>relay.input({token,value:JSON.stringify({action})}));
     assert.deepEqual(errors,[]);
-    console.log('Mac panel passed 580 × 180 and 480 × 160 in light and dark, local messages, docking, keyboard, immediate and repeated grid Escape, grid focus retention, same-cell Escape, fast clicks, busy Excel, Control+Shift+Q, Enter, return shortcut, tint pause, cleanup and workbook switch.');
+    console.log('Mac panel passed 464 × 250 and 464 × 160 in light and dark, local messages, docking, keyboard, immediate and repeated grid Escape, grid focus retention, same-cell Escape, fast clicks, busy Excel, Control+Shift+Q, Enter, return shortcut, tint pause, cleanup and workbook switch.');
   } finally {
     overlay.close();
     relay.close();

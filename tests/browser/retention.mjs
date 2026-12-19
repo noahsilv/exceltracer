@@ -65,16 +65,29 @@ async function measure(browser,url,host) {
       // and drop the test host's observations before collecting the page.
       await page.waitForTimeout(150);
       await page.evaluate(()=>{window.childCounts.length=0;gc();});
-      const result=await page.evaluate(()=>{
+      // Chromium can finish a cross-heap DOM collection in a later task.
+      // A dereferenced WeakRef stays alive to the end of the current job.
+      // Keep the same references, yield between checks and require *every*
+      // row to disappear before the next batch. Never retry a connected row.
+      const collect=()=>page.evaluate(()=>{
         gc();
         const heap=performance.memory.usedJSHeapSize;
-        const live=window.oldRows.filter(ref=>ref.deref()!==undefined).length;
-        window.oldRows=[];
-        return {live,heap};
+        const live=window.oldRows.map(ref=>ref.deref()).filter(Boolean);
+        if (live.some(row=>row.isConnected)) throw Error('closed trace still has attached rows');
+        return {live:live.length,heap};
       });
+      let result=await collect();
+      const initial=result.live;
+      for (const delay of [32,120,250,500]) {
+        if (!result.live) break;
+        await page.waitForTimeout(delay);
+        result=await collect();
+      }
+      console.log('Pane batch',pass+1,'initial',initial,'row references still live',result.live,
+        'JS heap MiB',(result.heap/1048576).toFixed(2));
+      assert.equal(result.live,0,'detached trace rows still reachable');
+      await page.evaluate(()=>{window.oldRows=[];});
       samples.push(result);
-      console.log('Pane batch',pass+1,'row references still live',result.live,'JS heap MiB',(result.heap/1048576).toFixed(2));
-      assert.ok(result.live<=2,'detached trace rows still reachable');
     }
     assert.deepEqual(errors,[]);
     const growth=(samples.at(-1).heap-samples[0].heap)/1048576;

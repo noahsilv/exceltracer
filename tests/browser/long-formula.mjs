@@ -60,7 +60,7 @@ export async function testLongFormula(pane,getView,kind,nativeAction) {
   await check();
   const original=view.viewportSize();
   const sizes=view===pane?[[270,500],[304,242],[420,710]]:
-    kind==='Mac panel'?[[480,160],[720,320]]:[[580,250],[760,340]];
+    kind==='Mac panel'?[[464,160],[464,250],[720,320]]:[[580,250],[760,340]];
   for (const [width,height] of [...sizes,[original.width,original.height]]) {
     await view.setViewportSize({width,height});
     await view.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));

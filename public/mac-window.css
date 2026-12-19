@@ -14,9 +14,9 @@
   --selected-label: color-mix(in srgb, var(--accent) 39%, CanvasText);
   --reference: color-mix(in srgb, var(--tint) 36%, var(--surface));
   --bar: color-mix(in srgb, CanvasText 4%, var(--surface));
-  --row-height: 24px;
+  --row-height: 21px;
   --formula-inset: 3px;
-  font: 13px/1.3 -apple-system, system-ui, sans-serif;
+  font: 12px/1.3 -apple-system, system-ui, sans-serif;
   background: var(--surface);
   color: var(--label);
 }
@@ -47,14 +47,14 @@ button:disabled { opacity: .55 }
 button, #step, footer span { white-space: nowrap }
 code {
   min-width: 0; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap;
-  overscroll-behavior: contain; scrollbar-width: thin; font: 12px/17px ui-monospace, "SFMono-Regular", Menlo, monospace;
+  overscroll-behavior: contain; scrollbar-width: thin; font: 11.5px/16px ui-monospace, "SFMono-Regular", Menlo, monospace;
   font-variant-numeric: lining-nums tabular-nums; font-variant-ligatures: none; font-kerning: none;
 }
 code:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 4px }
 .summary, footer { display: flex; align-items: center; flex: none; gap: 7px; min-width: 0 }
 .summary { min-height: 32px; border-bottom: 1px solid var(--rule); padding: 0 9px 0 14px }
 #step, #status, #tint { overflow: hidden; text-overflow: ellipsis }
-#step, #list { color: var(--link); font-size: 12px; font-weight: 500 }
+#step, #list { color: var(--link); font-size: 11.5px; font-weight: 500 }
 #step { flex: none; max-width: 38% }
 /* Leave space for the sticky header and a selected row, including
    when both the source and the selected reference have long formulas. */
@@ -71,8 +71,14 @@ th:last-child { width: 23%; padding-right: 8px }
 th:last-child, td:last-child { text-align: right; font-variant-numeric: lining-nums tabular-nums }
 #scroll[data-tree=false] :is(th,td):nth-child(2) { display: none }
 td { height: var(--fit-row, var(--row-height)); border: 1px solid transparent; border-inline-width: 0; user-select: none }
+/* A deeply nested reference still needs room for a complete address.
+   Use the narrower Info column only when the formula tree is shown. */
+#scroll[data-tree=true] th:nth-child(2) { width: 15% }
+#scroll[data-tree=true] th:nth-child(3) { width: 32% }
+#scroll[data-tree=true] td:first-child { --indent-limit: max(6px, calc(30vw - 106px)) }
 td:first-child {
-  position: relative; padding-left: calc(var(--indent, 6px) + 20px);
+  --offset: min(var(--indent, 6px), var(--indent-limit, max(6px, calc(44vw - 110px))));
+  position: relative; padding-left: calc(var(--offset) + 20px);
   border-left-width: 1px; border-radius: 8px 0 0 8px;
 }
 td:last-child { border-right-width: 1px; border-radius: 0 8px 8px 0; font-weight: 550 }
@@ -91,7 +97,7 @@ tr[aria-current=true]:focus-visible td { border-color: color-mix(in srgb, var(--
 /* Keep the disclosure hit area out of the text line box. Empty spacers and
    zero-size icon fonts otherwise raise the adjacent address by 1–2 pixels. */
 .twisty {
-  position: absolute; left: var(--indent, 6px); top: 50%; transform: translateY(-50%);
+  position: absolute; left: var(--offset); top: 50%; transform: translateY(-50%);
   display: grid; place-items: center; width: 18px; height: 20px;
 }
 .twisty:empty { pointer-events: none }
@@ -102,8 +108,8 @@ tr[aria-expanded] .twisty::before {
   width: 5px; height: 5px; border: solid currentColor; border-width: 1.4px 1.4px 0 0; transform: rotate(45deg);
 }
 tr[aria-expanded=true] .twisty::before { transform: translateY(-1px) rotate(135deg) }
-footer { min-height: 28px; color: var(--secondary); background: var(--bar); border-top: 1px solid var(--rule); padding: 2px 8px 2px 13px; font-size: 11.5px; gap: 5px }
-#target-formula { max-width: 30%; font-size: 11.5px; line-height: 16px; border-right: 1px solid var(--rule); padding-right: 8px; margin-right: 3px }
+footer { min-height: 28px; color: var(--secondary); background: var(--bar); border-top: 1px solid var(--rule); padding: 2px 8px 2px 13px; font-size: 11px; line-height: 14px; gap: 5px }
+#target-formula { max-width: 30%; font-size: 11px; line-height: 16px; border-right: 1px solid var(--rule); padding-right: 8px; margin-right: 3px }
 footer:has(#target-formula.long) { flex-wrap: wrap; row-gap: 2px }
 footer #target-formula.long {
   flex: 0 0 100%; max-width: 100%; max-height: clamp(32px, 18vh, 120px);
@@ -125,7 +131,7 @@ kbd { font: inherit; font-size: 11px; background: var(--surface); border-radius:
   #target-formula { max-width: 22% }
 }
 @supports (height: round(down, 30px, 10px)) {
-  #formula { max-height: calc(2 * var(--formula-inset) + round(down, clamp(34px, 33vh - 8px, 204px), 17px)) }
+  #formula { max-height: calc(2 * var(--formula-inset) + round(down, clamp(32px, 33vh - 8px, 192px), 16px)) }
   footer #target-formula.long { max-height: round(down, clamp(32px, 18vh, 112px), 16px) }
 }
 @media (prefers-contrast: more) {

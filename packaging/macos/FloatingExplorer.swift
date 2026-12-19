@@ -163,7 +163,7 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
     static func initialFrame(workbook:CGRect,screen:CGRect,outerSize:CGSize) -> CGRect {
         let overlap=workbook.intersection(screen)
         let area=overlap.isNull ? screen : overlap
-        let width=min(outerSize.width,screen.width,max(480,area.width-24))
+        let width=min(outerSize.width,screen.width,max(464,area.width-24))
         let height=min(outerSize.height,screen.height,max(190,area.height-24))
         let x=max(screen.minX,min(area.maxX-12-width,screen.maxX-width))
         let y=max(screen.minY,min(area.maxY-12-height,screen.maxY-height))
@@ -210,7 +210,7 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
         config.websiteDataStore = .nonPersistent()
         config.preferences.javaScriptCanOpenWindowsAutomatically=false
         config.userContentController.add(self,name:"formulaTracePanel")
-        let content=CGRect(x:0,y:0,width:580,height:180)
+        let content=CGRect(x:0,y:0,width:464,height:250)
         let view=WKWebView(frame:content,configuration:config)
         view.navigationDelegate=self
         view.allowsBackForwardNavigationGestures=false
@@ -226,7 +226,7 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
         window.level=NSWindow.Level(rawValue:NSWindow.Level.floating.rawValue+1)
         window.becomesKeyOnlyIfNeeded=false
         window.collectionBehavior=[.transient,.fullScreenAuxiliary,.moveToActiveSpace]
-        window.contentMinSize=NSSize(width:480,height:160)
+        window.contentMinSize=NSSize(width:464,height:160)
         let bar=TraceToolbar { [weak self] action in self?.toolbarAction(action) }
         controls=bar
         bar.install(on:window)
@@ -587,7 +587,7 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
               destination(visible:true,sameWorkbook:false,blocked:false,traceInFront:false,excelInFront:true) == .nowhere,
               destination(visible:true,sameWorkbook:true,blocked:true,traceInFront:false,excelInFront:true) == .nowhere,
               destination(visible:true,sameWorkbook:true,blocked:false,traceInFront:false,excelInFront:false) == .nowhere else { return false }
-        let size=CGSize(width:580,height:232)
+        let size=CGSize(width:464,height:302)
         let screens=[CGRect(x:0,y:60,width:1512,height:890),CGRect(x:-1440,y:-300,width:1440,height:870)]
         for screen in screens {
             let excel=screen.insetBy(dx:80,dy:70)

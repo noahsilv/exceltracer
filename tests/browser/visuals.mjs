@@ -30,7 +30,7 @@ export async function verifyVisuals(view,kind,stage) {
   const starting=view.viewportSize();
   const scheme=await view.evaluate(()=>matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');
   const sizes=kind==='pane'?[[270,500],[304,242],[350,625],[400,800]]:
-    kind==='panel'?[[480,160],[580,180],[720,320]]:[[580,250],[760,340]];
+    kind==='panel'?[[464,160],[464,250],[580,180],[720,320]]:[[580,250],[760,340]];
   for (const [width,height] of sizes) {
     await view.setViewportSize({width,height});
     for (const colorScheme of ['light','dark']) {

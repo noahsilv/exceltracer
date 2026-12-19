@@ -173,7 +173,10 @@ final class TraceToolbar: NSObject, NSToolbarDelegate {
     // Dispatch only to this offscreen toolbar. No global events or workbook.
     func checkControls(in window:NSWindow) -> Bool {
         guard let toolbar = window.toolbar, toolbar.isVisible,
-              toolbar.items.contains(where:{ $0 === direction }),
+              let visible=toolbar.visibleItems,
+              visible.contains(where:{ $0 === direction }),
+              visible.contains(where:{ $0.itemIdentifier == viewID }),
+              visible.contains(where:{ $0.itemIdentifier == actionsID }),
               let mode = toolbar.items.first(where:{ $0.itemIdentifier == viewID }) as? NSMenuToolbarItem,
               let actions = toolbar.items.first(where:{ $0.itemIdentifier == actionsID }) as? NSMenuToolbarItem,
               mode.image != nil, actions.image != nil, let select = direction.action,

@@ -15,12 +15,12 @@ export async function testPanelDensity(context,markup) {
     await page.waitForFunction(()=>typeof window.traceReceive==='function');
     const formula="=SUM(F8:H11)+SUM(J8:M11)+SUM(P28:Q29)+M33+N34+SUM(T36:V39)+AA8+AD17+SUM(Y30:Z31)+SUM(C55:J94)+'Cash Flow'!B4+Debt!B4";
     const cases=[
-      ['one',"='Cash Flow'!B4/Debt!B4+SUM(B8:H8)",'',4],
-      ['two','=SUM(F8:H11)+SUM(J8:M11)+SUM(P28:Q29)+M33+N34+SUM(T36:V39)+AA8+AD17','',4],
-      ['three',formula,'',3],
-      ['both',formula,'=SUM('+Array(45).fill('A24').join(',')+')',2]
+      ['one',"='Cash Flow'!B4/Debt!B4+SUM(B8:H8)",'',8],
+      ['two','=SUM(F8:H11)+SUM(J8:M11)+SUM(P28:Q29)+M33+N34+SUM(T36:V39)+AA8+AD17','',8],
+      ['long',formula,'',6],
+      ['both',formula,'=SUM('+Array(45).fill('A24').join(',')+')',4]
     ];
-    const sizes=[[580,180],[480,160],[720,320]];
+    const sizes=[[464,250],[464,160],[580,180],[720,320]];
     if (process.env.FT_BROWSER_STRESS==='1') {
       for (const height of [161,169,176,177,178,179,181,185,195,225,257,300]) sizes.push([537,height]);
     }
@@ -66,15 +66,42 @@ export async function testPanelDensity(context,markup) {
               const offset=($('#scroll').scrollTop%rowHeight);
               worst=Math.max(worst,Math.min(offset,rowHeight-offset));
             }
-            return {capacity,worst,hidden,rowHeight,font:getComputedStyle($('#rows td')).fontSize,
+            // Keep the cell end visible even in the deepest level, with
+            // a long sheet name and the optional Info column.
+            const address='XFD1048576';
+            const deep=rows[99];
+            deep.cells=[address,'Ref','(9,043.20)','Forecast cash flow (North East)!'+address];
+            deep.level=11;
+            deep.expanded='false';
+            deep.arrow='▸';
+            const fits=(cell,node)=>{
+              const range=document.createRange();
+              range.selectNodeContents(node);
+              const text=rect(range);
+              return text.left>=rect(cell).left-.5 && text.right<=rect(cell).right+.5;
+            };
+            let readable=true;
+            for (const tree of [false,true]) {
+              model.tree=tree;
+              draw(99);
+              const cells=$('#rows tr:last-child').cells;
+              const arrow=rect(cells[0].firstChild);
+              const row=rect(cells[0]);
+              readable &&= fits(cells[0],cells[0].lastChild) &&
+                fits(cells[2],cells[2].firstChild.lastChild) && fits(cells[3],cells[3].lastChild) &&
+                arrow.top>=row.top-.5 && arrow.bottom<=row.bottom+.5;
+            }
+            model.tree=false;
+            draw(0);
+            return {capacity,worst,hidden,rowHeight,readable,font:getComputedStyle($('#rows td')).fontSize,
               controls:rect($('#close')).bottom<=innerHeight+1 && document.documentElement.scrollWidth<=innerWidth,
               formula:$('#formula').textContent===source && $('#target-formula').textContent===target};
           },{source,target});
           const label=[width,height,colorScheme,name,JSON.stringify(result)].join(' ');
-          if (width===580) assert.ok(result.capacity>=expected,label);
+          if (width===464 && height===250) assert.ok(result.capacity>=expected,label);
           assert.ok(result.rowHeight>=20 && result.worst<=.75 && result.hidden<=.75 &&
-            result.controls && result.formula && result.font==='13px',label);
-          if (width===580 && name==='three') await saveScreen(page,'panel-density-'+colorScheme);
+            result.readable && result.controls && result.formula && result.font==='12px',label);
+          if (width===464 && height===250 && name==='long') await saveScreen(page,'panel-density-'+colorScheme);
           count++;
         }
       }
