@@ -4,9 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
+import { testPaneRetention } from './retention.mjs';
 import { testMap } from './map.mjs';
 import { testLongFormula } from './long-formula.mjs';
-import {verifyVisuals,checkDisclosure,checkNumbers} from './visuals.mjs';
+import {verifyVisuals,checkDisclosure,checkNumbers,checkPreviewVisuals} from './visuals.mjs';
 import {testWindow} from './dialog.mjs';
 import {testMacPanel} from './panel.mjs';
 import { chromium, webkit } from 'playwright';
@@ -347,6 +348,7 @@ try {
   await step('ArrowDown','Cash Flow!B4');
   await checkDisclosure(page,['true','false','false']);
   await verifyVisuals(page,'pane','selection');
+  await checkPreviewVisuals(page,page,'pane');
   assert.equal(await page.locator('#tint').textContent(),'Color cells');
   assert.deepEqual(areas,[]);
   await step('ArrowDown','Debt!B4');
@@ -1161,6 +1163,11 @@ try {
   await testMap(browser,'https://localhost:'+server.port,host);
   await testWindow(browser,'https://localhost:'+server.port,host);
   await testMacPanel(browser,host,process.argv[2]==='--packaged'?process.argv[3]:undefined);
+  if (process.env.FT_BROWSER_MEMORY==='1') {
+    await browser.close();
+    browser=undefined;
+    await testPaneRetention('https://localhost:'+server.port,rawHost);
+  }
 } finally {
   await browser?.close();
   await server.close();

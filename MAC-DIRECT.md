@@ -93,3 +93,9 @@ npm run test:pkg -- --release --browser --stress
 ```
 
 Signing uses the exact tested payload, signs the private runtime and launcher with a secure timestamp and hardened runtime, and grants JIT only to the private runtime. The signed product gets its own welcome screen. If submission is interrupted, check the submission ID or history before retrying. Compute the distribution checksum after stapling. Publish only the verified `.pkg` and its `.sha256` file. Leave the local preview and notarization response out of the release.
+
+### If Apple accepts a package but ticket delivery times out
+
+Submission and ticket delivery use [different Apple services](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow). Keep the signed package and its submission ID. If the previous command was interrupted, run `xcrun stapler validate "dist/$product"` first. A valid ticket means you can continue with the checksum and package tests.
+
+If the package is still unstapled, compare its SHA-256 to the `sha256` in `xcrun notarytool log "$SUBMISSION_ID" --keychain-profile "$NOTARY_PROFILE"`. Confirm that Apple accepted that exact package. Once CloudKit is reachable, resume at `xcrun stapler staple` above. The same accepted package needs no new signing or submission. Leave the working version installed until the signed release passes Gatekeeper and the package checks.

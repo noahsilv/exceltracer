@@ -51,11 +51,11 @@ Try **Control+Shift+M** on the **Map example** sheet. In row 4, C4 and D4 match 
 <details>
 <summary>See the Excel sidebar and Mac Settings window</summary>
 
-**Excel sidebar** — The view switch sits directly below Precedents and Dependents.
+**Excel sidebar** — The view switch sits directly below Precedents and Dependents. Expand **Trace colors** to change automatic shading or **Map colors** to filter the consistency map.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/right-pane-dark.png">
-  <img src="docs/images/right-pane-light.png" width="310" alt="The Excel right pane with the Open traces in switch, a reference list and the Keyboard shortcuts section.">
+  <img src="docs/images/right-pane-light.png" width="310" alt="The Excel right pane shows the selected precedent, Clear colors, Trace colors, Map colors and Keyboard shortcuts.">
 </picture>
 
 **Mac app** — Check connection is in the top-right corner. Menu bar icon is below Open at login. These examples use test data.
@@ -170,7 +170,12 @@ For example, suppose D4 contains `=$B4*D$2` and you fill D4:F6 from it. F6 match
 
 <img src="docs/images/formula-map.svg" width="594" alt="D4 starts the copied block. E5 uses plus instead of multiplication and is gold. F5 matches above, E6 matches left and F6 matches both.">
 
-Open **Home → Explore Formula → Map colors** before mapping.
+Open **Home → Explore Formula → Map colors** before mapping. Scroll inside **Map colors** to reach the swatches and **Restore defaults**.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/map-controls-dark.png">
+  <img src="docs/images/map-controls-light.png" width="342" alt="Map colors with both unique formula options and the four default swatches for copied and unique formulas.">
+</picture>
 
 - **Show only unique formulas** hides copied formulas, inputs and labels. Use it to scan a dense model for exceptions.
 - **Analyze unique formulas** separates cross-sheet links, external links and recognizable constant-only expressions into their own colors. Turn it off for one color on all unmatched formulas.

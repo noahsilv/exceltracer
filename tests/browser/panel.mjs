@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { testLongFormula } from './long-formula.mjs';
-import {verifyVisuals,checkDisclosure,checkNumbers,saveScreen} from './visuals.mjs';
+import {verifyVisuals,checkDisclosure,checkNumbers,saveScreen,checkPreviewVisuals} from './visuals.mjs';
 import { once,EventEmitter } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { join,resolve } from 'node:path';
@@ -155,6 +155,7 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
     await active('Cash Flow!B4');
     await checkDisclosure(child,['true','false','false']);
     await verifyVisuals(child,'panel','selection');
+    await checkPreviewVisuals(pane,child,'panel');
     await child.keyboard.press('ArrowRight');
     await child.waitForFunction(()=>document.querySelectorAll('#rows tr').length===5);
     await child.keyboard.press('ArrowDown');

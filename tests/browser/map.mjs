@@ -80,6 +80,32 @@ function inspect(rules) {
   return result;
 }
 
+async function checkControls(page) {
+  const start=page.viewportSize();
+  const name=()=>page.locator('#colors>div:visible label').allTextContents();
+  const legend=page.locator('#legend');
+  for(const [width,height] of [[270,500],[304,242],[350,700],[400,800]]) {
+    await page.setViewportSize({width,height});
+    for(const colorScheme of ['light','dark']) {
+      await page.emulateMedia({colorScheme});
+      for(const unique of [false,true]) {
+        await page.locator('#map-unique').setChecked(unique);
+        assert.equal((await name()).length,unique?4:11);
+        const layout=await legend.evaluate(el=>({
+          overflow:el.scrollWidth-el.clientWidth,
+          clipped:[...el.querySelectorAll('#colors>div:not([hidden])')].filter(row=>row.scrollWidth>row.clientWidth+1).length
+        }));
+        assert.ok(layout.overflow<=1 && !layout.clipped,JSON.stringify({width,height,unique,layout}));
+        await page.locator('#reset-map').click();
+        assert.ok(!await page.locator('#map-unique').isChecked());
+      }
+    }
+  }
+  await page.setViewportSize(start);
+  await page.emulateMedia({colorScheme:'light'});
+  console.log('Formula Map 16 layouts passed with all categories, scrolling and reset.');
+}
+
 export async function testMap(browser,url,host) {
   const page=await browser.newPage({ignoreHTTPSErrors:true,viewport:{width:326,height:538}});
   const errors=[];
@@ -115,6 +141,7 @@ export async function testMap(browser,url,host) {
     await expectStatus('Map removed from Summary.');
     assert.deepEqual(inspect(await snapshot()),{});
     await page.locator('#legend summary').click();
+    if (process.env.FT_BROWSER_STRESS==='1') await checkControls(page);
     await page.locator('#map-unique').check();
     await page.locator('#map-analyze').uncheck();
     await page.locator('#map').click();

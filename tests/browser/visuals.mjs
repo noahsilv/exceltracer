@@ -84,11 +84,32 @@ export async function verifyVisuals(view,kind,stage) {
         measures.caretDrift<=.5 && measures.closeBottom<=1,name+' '+JSON.stringify(measures));
       assert.ok(measures.edgeSpread<=.5 && measures.rowSpread<=.5 && measures.drift<=1 &&
         measures.formulaDrift<=1 && measures.baseline<=.5,name+' misalignment '+JSON.stringify(measures));
+      if (stage==='colors') {
+        const warning=await view.locator('#status').evaluate(el=>el.scrollWidth>el.clientWidth+1 ? el.title : el.textContent);
+        assert.match(warning,/Close before saving/,name);
+      }
       if (stage==='numbers') assert.equal(measures.clippedValues,0,name+' clipped a formatted value');
     }
   }
   await view.setViewportSize(starting);
   await view.emulateMedia({colorScheme:scheme});
+}
+
+// Recheck the same cross-sheet precedent with its shading active. The
+// longer Clear colors label must fit. At minimum width the save warning
+// may be abbreviated, with the complete message in its tooltip. Reset the
+// fixture before the rest of the selection-only regression checks.
+export async function checkPreviewVisuals(pane,view,kind) {
+  await pane.evaluate(()=>{window.allowColors=true;});
+  await view.locator('#tint').click();
+  await view.waitForFunction(()=>document.querySelector('#tint').textContent==='Clear colors');
+  assert.deepEqual(await pane.evaluate(()=>colorRules.map(r=>[r.key,r.custom.format.fill.color])),
+    [['Cash Flow!B4','#ACD9FF']]);
+  await verifyVisuals(view,kind,'colors');
+  await view.locator('#tint').click();
+  await view.waitForFunction(()=>document.querySelector('#tint').textContent==='Color cells');
+  assert.equal(await pane.evaluate(()=>{window.allowColors=false;return colorRules.length;}),0);
+  await view.locator('#rows tr[aria-current=true]').focus();
 }
 
 export async function checkNumbers(pane,getView,kind) {
