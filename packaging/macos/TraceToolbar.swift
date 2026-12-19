@@ -21,7 +21,9 @@ final class TraceToolbar: NSObject, NSToolbarDelegate {
         item.toolTip = "Precedents (⌃Q) or Dependents (⌃⇧Q)"
         item.isBordered = true
         item.autovalidates = false
-        item.controlRepresentation = .automatic
+        // On macOS 26 the automatic group can push both menus into
+        // overflow before AppKit decides to collapse the direction picker.
+        item.controlRepresentation = .collapsed
         item.visibilityPriority = .high
         item.selectedIndex = 0
         return item
@@ -38,6 +40,15 @@ final class TraceToolbar: NSObject, NSToolbarDelegate {
         window.toolbarStyle = .unified
         window.toolbar = bar
         bar.isVisible = true
+    }
+
+    func fit(width:CGFloat) {
+        let compact=width<580
+        if compact && direction.controlRepresentation != .collapsed {
+            direction.controlRepresentation = .collapsed
+        } else if !compact && direction.controlRepresentation != .automatic {
+            direction.controlRepresentation = .automatic
+        }
     }
 
     static var canUseGlass: Bool {
@@ -170,17 +181,21 @@ final class TraceToolbar: NSObject, NSToolbarDelegate {
     }
 
     #if PANEL_TEST
-    // Dispatch only to this offscreen toolbar. No global events or workbook.
-    func checkControls(in window:NSWindow) -> Bool {
-        // The title bar belongs to AppKit's frame view. Lay it out before
-        // querying visibleItems on a panel that has never been ordered in.
+    func fits(in window:NSWindow) -> Bool {
+        // Lay out the title bar even though this test panel stays offscreen.
         window.contentView?.superview?.layoutSubtreeIfNeeded()
         guard let toolbar=window.toolbar, toolbar.isVisible else { return false }
         let visible=toolbar.visibleItems ?? []
         print("Native toolbar at",window.frame.size,"visible",visible.map { $0.itemIdentifier.rawValue })
-        guard visible.contains(where:{ $0 === direction }),
-              visible.contains(where:{ $0.itemIdentifier == viewID }),
-              visible.contains(where:{ $0.itemIdentifier == actionsID }),
+        return direction.controlRepresentation == (window.frame.width<580 ? .collapsed : .automatic) &&
+            visible.contains(where:{ $0 === direction }) &&
+            visible.contains(where:{ $0.itemIdentifier == viewID }) &&
+            visible.contains(where:{ $0.itemIdentifier == actionsID })
+    }
+
+    // Dispatch only to this offscreen toolbar. No global events or workbook.
+    func checkControls(in window:NSWindow) -> Bool {
+        guard fits(in:window), let toolbar=window.toolbar,
               let mode = toolbar.items.first(where:{ $0.itemIdentifier == viewID }) as? NSMenuToolbarItem,
               let actions = toolbar.items.first(where:{ $0.itemIdentifier == actionsID }) as? NSMenuToolbarItem,
               mode.image != nil, actions.image != nil, let select = direction.action,

@@ -445,6 +445,10 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
         scheduleCheck(after:0.2)
     }
 
+    func windowDidResize(_ note:Notification) {
+        if let panel, !closing { controls?.fit(width:panel.frame.width) }
+    }
+
     func windowDidBecomeKey(_ note:Notification) {
         if !closing && !returning { refreshShortcut() }
     }
@@ -639,7 +643,7 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
             for size in [window.minSize,NSSize(width:720,height:320),original.size] {
                 window.setFrame(NSRect(origin:original.origin,size:size),display:false)
                 root.layoutSubtreeIfNeeded()
-                guard !glass.hasAmbiguousLayout, !view.hasAmbiguousLayout,
+                guard controls.fits(in:window), !glass.hasAmbiguousLayout, !view.hasAmbiguousLayout,
                       abs(view.frame.height-window.contentLayoutRect.height)<1,
                       abs(glass.frame.minY-view.frame.maxY)<1, glass.frame.height>0,
                       abs(glass.frame.width-view.frame.width)<1, view.frame.height>=160,
