@@ -75,12 +75,12 @@ td { height: var(--fit-row, var(--row-height)); border: 1px solid transparent; b
    Use the narrower Info column only when the formula tree is shown. */
 #scroll[data-tree=true] th:nth-child(2) { width: 15% }
 #scroll[data-tree=true] th:nth-child(3) { width: 32% }
-#scroll[data-tree=true] td:first-child { --indent-limit: max(6px, calc(30vw - 106px)) }
-td:first-child {
-  --offset: min(var(--indent, 6px), var(--indent-limit, max(6px, calc(44vw - 110px))));
-  position: relative; padding-left: calc(var(--offset) + 20px);
-  border-left-width: 1px; border-radius: 8px 0 0 8px;
-}
+td:first-child { padding-left: 0; border-left-width: 1px; border-radius: 8px 0 0 8px }
+/* Use leftover space for nesting so even a wide address stays readable.
+   The disclosure target has a fixed width and never overlaps the text. */
+.reference { display: flex; align-items: center }
+.reference::before { content: ""; flex: 1 0 6px; max-width: var(--indent, 6px) }
+.reference > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis }
 td:last-child { border-right-width: 1px; border-radius: 0 8px 8px 0; font-weight: 550 }
 .location { display: flex; overflow: hidden; min-width: 0 }
 .location > span { text-overflow: ellipsis; overflow: hidden; min-width: 0 }
@@ -94,10 +94,9 @@ tr[aria-current=true] td {
 }
 tr[aria-current=true]:focus { outline: none }
 tr[aria-current=true]:focus-visible td { border-color: color-mix(in srgb, var(--accent) 65%, var(--surface)) }
-/* Keep the disclosure hit area out of the text line box. Empty spacers and
-   zero-size icon fonts otherwise raise the adjacent address by 1–2 pixels. */
+/* Keep the hit area centered without increasing the table's row height. */
 .twisty {
-  position: absolute; left: var(--offset); top: 50%; transform: translateY(-50%);
+  position: relative; flex: none; margin: -3px 2px -3px 0;
   display: grid; place-items: center; width: 18px; height: 20px;
 }
 .twisty:empty { pointer-events: none }

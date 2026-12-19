@@ -39,7 +39,12 @@ function rowAt(index:number) {
   const twist=document.createElement('span');
   twist.className='twisty';
   twist.setAttribute('aria-hidden','true');
-  first.append(twist,document.createTextNode(''));
+  if (macToolbar) {
+    const label=document.createElement('span');
+    label.className='reference';
+    label.append(twist,document.createElement('span'));
+    first.append(label);
+  } else first.append(twist,document.createTextNode(''));
   for (let i=0;i<3;i++) tr.insertCell();
   twist.onclick=e=>{
     if (!tr.hasAttribute('aria-expanded')) return;
@@ -110,8 +115,9 @@ function draw(model:WindowModel) {
     if (row.active) active=i;
     const first=tr.cells[0];
     first.style.setProperty('--indent',(6+Math.min(10,row.level-1)*13)+'px');
-    first.firstChild!.textContent=row.arrow;
-    first.lastChild!.textContent=row.cells[0];
+    const label=macToolbar ? first.firstElementChild! : first;
+    label.firstChild!.textContent=row.arrow;
+    label.lastChild!.textContent=row.cells[0];
     for (let j=0;j<4;j++) {
       const field=row.cells[cellOrder[j]];
       const cell=tr.cells[j];

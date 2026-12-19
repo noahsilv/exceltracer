@@ -682,7 +682,9 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
             for(const [i,r] of [...document.querySelectorAll('#rows tr')].entries()) {
               if (r.querySelector('.twisty').textContent!==(i===1?'▸':'') ||
                   r.hasAttribute('aria-expanded')!==(i===1)) return false
-              const address=bounds(r.cells[0].lastChild), value=bounds(r.cells[3])
+              const label=r.cells[0].querySelector('.reference > :last-child')
+              if (!label || label.textContent!=='C'+(i+1) || label.scrollWidth>label.clientWidth) return false
+              const address=bounds(label), value=bounds(r.cells[3])
               if (Math.abs(value.right-edge)>.5 || Math.abs(address.top-value.top)>.5) return false
             }
             const sheet="Forecast cash flow (North East)"

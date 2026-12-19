@@ -172,9 +172,13 @@ final class TraceToolbar: NSObject, NSToolbarDelegate {
     #if PANEL_TEST
     // Dispatch only to this offscreen toolbar. No global events or workbook.
     func checkControls(in window:NSWindow) -> Bool {
-        guard let toolbar = window.toolbar, toolbar.isVisible,
-              let visible=toolbar.visibleItems,
-              visible.contains(where:{ $0 === direction }),
+        // The title bar belongs to AppKit's frame view. Lay it out before
+        // querying visibleItems on a panel that has never been ordered in.
+        window.contentView?.superview?.layoutSubtreeIfNeeded()
+        guard let toolbar=window.toolbar, toolbar.isVisible else { return false }
+        let visible=toolbar.visibleItems ?? []
+        print("Native toolbar at",window.frame.size,"visible",visible.map { $0.itemIdentifier.rawValue })
+        guard visible.contains(where:{ $0 === direction }),
               visible.contains(where:{ $0.itemIdentifier == viewID }),
               visible.contains(where:{ $0.itemIdentifier == actionsID }),
               let mode = toolbar.items.first(where:{ $0.itemIdentifier == viewID }) as? NSMenuToolbarItem,

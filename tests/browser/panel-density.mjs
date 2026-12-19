@@ -68,9 +68,7 @@ export async function testPanelDensity(context,markup) {
             }
             // Keep the cell end visible even in the deepest level, with
             // a long sheet name and the optional Info column.
-            const address='XFD1048576';
             const deep=rows[99];
-            deep.cells=[address,'Ref','(9,043.20)','Forecast cash flow (North East)!'+address];
             deep.level=11;
             deep.expanded='false';
             deep.arrow='▸';
@@ -81,13 +79,16 @@ export async function testPanelDensity(context,markup) {
               return text.left>=rect(cell).left-.5 && text.right<=rect(cell).right+.5;
             };
             let readable=true;
-            for (const tree of [false,true]) {
+            for (const tree of [false,true]) for (const address of ['XFD1048576','WWM1048576']) {
+              deep.cells=[address,'Ref','(9,043.20)','Forecast cash flow (North East)!'+address];
               model.tree=tree;
               draw(99);
               const cells=$('#rows tr:last-child').cells;
-              const arrow=rect(cells[0].firstChild);
+              const arrow=rect(cells[0].querySelector('.twisty'));
+              const label=cells[0].querySelector('.reference > :last-child') || cells[0];
               const row=rect(cells[0]);
-              readable &&= fits(cells[0],cells[0].lastChild) &&
+              // A text Range can report a clipped width when CSS ellipsizes.
+              readable &&= label.scrollWidth<=label.clientWidth && fits(cells[0],label.lastChild) &&
                 fits(cells[2],cells[2].firstChild.lastChild) && fits(cells[3],cells[3].lastChild) &&
                 arrow.top>=row.top-.5 && arrow.bottom<=row.bottom+.5;
             }

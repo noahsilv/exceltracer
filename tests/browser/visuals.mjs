@@ -55,7 +55,7 @@ export async function verifyVisuals(view,kind,stage) {
         const drifts=values.map(e=>Math.abs(middle(rect(e))-middle(text(e))));
         const rowDrifts=values.map(e=>{
           const r=e.parentElement;
-          return Math.abs(middle(text(r.cells[0].lastChild))-middle(text(e)));
+          return Math.abs(middle(text(r.cells[0].querySelector('.reference > :last-child') || r.cells[0].lastChild))-middle(text(e)));
         });
         const formula=document.querySelector('#formula');
         const line=parseFloat(getComputedStyle(formula).lineHeight);
