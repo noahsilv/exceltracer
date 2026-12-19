@@ -4,6 +4,47 @@ The synthetic workbook was tested in Microsoft Excel for Mac 16.115.3. After cho
 
 ## Evidence and release checks
 
+### 1.0.4 taller floating window
+
+[Compare the two windows](README.md#floating-window) on the same synthetic formula. A uses the 1.0.1 renderer. B uses the corrected 1.0.4 renderer. Both came from signed packages. The comparison shows only the content below the toolbar. The AppKit test measured the entire window at 464 × 302 points, down from 580 in width and up from 232 in height. The reference list uses 12 px system text and the formula uses 11.5 px monospaced text.
+
+| Complete rows visible in WebKit | A | B |
+| --- | ---: | ---: |
+| Short formula | 3 | 8 |
+| Summary!R35 with twelve references | 2 | 6 |
+| 8,192-character formula and long selected formula | 1 | 4 |
+
+These counts include the source and group headings. The comparison used 100 simulated rows to measure available space. Chromium wrapped the R35 formula onto fewer lines and showed seven rows in B. The right pane and the centered Office dialog keep their own sizing.
+
+- The stricter address check failed on the first candidate. In a narrow window a deeply nested `XFD1048576` could be shortened in **Reference** while still fitting in **Location**. The final layout uses available space for indentation after reserving room for the address and disclosure button. The test checks actual text overflow as well as the text bounds.
+- A separate scan of the signed payload exercised 6,160 combinations of pagination, formula length and status messages and 432 address cases in WebKit and Chromium. It covered 22 widths and five heights per engine, including the minimum size, width breakpoints, long sheet names, tree mode on and off, large column labels, percentages and parenthesized amounts.
+- The Mac offscreen test checks the direction selector and menus after laying out the title bar. The test exercises the real AppKit window and WebKit renderer. The keyboard and dock/undock cases in the browser suite use a simulated Office host.
+- The local suite passed all 126 tests. The extended run included 500,000 generated cases, 26,752 viewport cases and a 20,000-level tree. The Node heap grew 0.15 MiB after collection.
+- In the original 1.0.3 candidate the macOS 26.7.3 runner put both toolbar menus into overflow. The local Mac on macOS 27.2 kept them visible. The test now checks the direction, view and actions controls after layout. The corrected Mac app uses a compact picker and gives the controls priority over the title if needed. A local offscreen sweep passed 236 light and dark resize samples in both directions. An offscreen copy with deliberately oversized labels put every control into overflow. Allowing a hidden title for an empty toolbar brought all three controls back. The full title returned at 720 points. Swift 6 type checking passed for arm64 and x86_64. The existing Keychain compatibility functions still emit deprecation warnings.
+- The 1.0.2 candidate triggered a memory check when 333 detached DOM rows were still reachable after the first collection. In a 7,200-session repeat covering 136,800 observed rows the same event cleared after an additional 152 ms. The total collected heap change was +0.30 MiB. The updated test allows up to 902 ms for additional collection passes in separate tasks, keeps all weak references until the check ends, fails immediately on an attached row and requires zero surviving rows before the next batch. A negative control that deliberately held one row failed as intended. These checks measure one isolated Chromium page. They cannot identify the cause of a previous Mac freeze.
+- The supplied sample has no embedded add-in or auto-open instruction. The app has no **Continue** onboarding dialog. The launcher’s two confirmation alerts concern certificate replacement and setup removal. The first-use prompt described by the tester was not reproduced. Excel can present its own [add-in privacy prompt](https://support.microsoft.com/en-us/excel/get-an-office-add-in-for-excel).
+- In Excel for Mac 16.118, **Control+Q** on Summary!R35 in the installed 1.0.3 candidate opened the native panel. **Expand all** showed six complete rows in the long example, including the source and the group. Left collapsed the first range, Up selected **Links**, and Right returned to F8:H11. That run revealed that **Previous** and **Next** crowded out the reminder to close before saving on a trace longer than one page.
+- A regression test reproduced the clipped message on the signed 1.0.3 panel. It failed at 464 × 250 even with a short source formula. The previous test accepted the full message in a tooltip. The new test checks visible text, actual width, the accessibility label, both page buttons, the hidden-cell warning and short and long selected formulas. On 1.0.4, compact page arrows preserve space for **Close before saving**. Switching between **Expand all** and **Collapse all** keeps the formula area steady.
+- Apple accepted the 1.0.4 package with no issues. Gatekeeper accepted the stapled installer and the extracted app. The app matched its signed contents before stapling and could reuse the existing localhost identity without prompting. The isolated helper served 2,200 HTTPS requests across 20 restarts and held 15 open descriptors throughout the checks. The heap after collection grew by 0.21 MiB. A two-second idle sample used 0.07% of one CPU core with resident memory steady at 102.9 MiB.
+- The [Mac workflow](https://github.com/noahsilv/exceltracer/actions/runs/50513457321) passed on Apple silicon and Intel. The installed Mac app matched the signed payload, reused its existing certificate and served the same 22 assets through localhost. The helper listened only on the IPv4 and IPv6 loopback interfaces. The native-only stylesheet also matched.
+- In the packaged WebKit test with a simulated Office host, temporary Excel colors and the local preview each expired after 90.1 seconds. Moving to another reference resumed the preview. The local preview created no formatting rule. The same run passed 128 floating layouts, 100 additional keyboard sessions, 24 round trips between the floating window and the pane, and an 8,192-character formula with 198 references.
+
+### 1.0.2 compact floating window candidate
+
+The initial comparison for the 1.0.2 candidate was rendered with the same synthetic formulas, 580 × 180 point content area, 13 px system text and 12 px formula text. The native toolbar and the right pane are unchanged. These are measured row counts, including the source row. They describe the supplied layouts at their default size.
+
+| Formula area | Original | Compact |
+| --- | ---: | ---: |
+| Single line | 3 | 4 |
+| Three lines | 2 | 3 |
+| Long source and long selected formula | 1 | 2 |
+
+The original renderer also scrolled one pixel past the correct edge when moving down the list. The updated renderer rounds the absolute scroll position. The 20 px disclosure target stays within its row. The comparison used WebKit and Chromium in light and dark modes. The signed package passed 120 additional layout checks per engine across 15 window sizes, four formula combinations and two appearances. Each check traversed a 100-row list in both directions, including jumps to the last row and back. Run the browser commands below with `FT_BROWSER_STRESS=1` to repeat the expanded set.
+
+- All 126 automated tests passed. The extended workload passed again, including 500,000 generated cases, frozen and clipped views, formula comparisons and the 20,000-level tree. The post-collection Node heap delta was +0.16 MiB.
+- The signed Mac renderer handled an 8,192-character formula, 198 references and separate scrolling. Each engine completed 24 switches between the right pane and floating window. On a simulated first shortcut the native window opened once, with no focus request to the hidden pane. Excel owns add-in privacy and shortcut prompts. These checks do not grant or suppress consent.
+- Apple accepted the exact submitted installer. After stapling, Gatekeeper accepted the app and package as Notarized Developer ID. The distribution contained only a current-user installation domain and no install scripts. Across 20 isolated helper restarts, 2,200 HTTPS asset reads passed with 15 descriptors throughout. The measured post-collection heap delta was +0.24 MiB. The idle sample used 0.08% of one CPU core for two seconds, with resident memory stable at 104.6 MiB.
+
 ### 1.0.1 docked reference checks
 
 Excel for Mac 16.118 reproduced a clipping problem in 1.0.0 on a disposable worksheet with the first two columns and first three rows frozen at 75% zoom. Moving the open trace from **Floating window** to **Right pane** could leave Summary!R35 selected beyond the new right edge. The local renderer correctly skipped the invisible cell. Pressing **Home** in the trace brought the source back.
@@ -15,8 +56,14 @@ The new check uses the smaller worksheet viewport before redrawing. It verifies 
 
 - With `FT_BROWSER_STRESS=1`, the signed payload passed 24 changes to the right pane and back per engine in WebKit and Chromium. The simulated worksheet alternated wide and narrow viewports, checked that only covered cells triggered a scroll and verified the same selection without worksheet writes.
 - Apple issued a notarization ticket. After stapling, Gatekeeper accepted the installer and the extracted app. The app contents matched the payload before stapling. In 20 isolated restarts the helper served all 2,200 requests, held 15 descriptors at each check and retained an additional 0.24 MiB of heap after collection. A separate two-second idle sample used 0.07% of one core and kept resident memory at 101.7 MiB.
+- The [Mac workflow](https://github.com/noahsilv/exceltracer/actions/runs/50495664139) passed on Apple silicon and Intel. The signed 1.0.1 pane released all 68,400 tracked row elements over 3,600 Chromium sessions. After the first 600 sessions, the measured JavaScript heap stayed between 2.73 and 2.80 MiB. The change between the first and last 60-session batches was +0.26 MiB. These measurements cover the isolated browser page.
+- In the simulated Office host, both temporary Excel rules and local colors expired after 90.1 seconds in WebKit. In Chromium the times were 90.2 and 90.1 seconds. In both engines the next arrow resumed automatic colors and the local preview created no workbook rule.
 
 To repeat the desktop check, run `python3 -B tests/make-preview-fixture.py --overlap` and open the generated copy in Finder. Size the Excel window so R35 is visible near the right edge in the floating view and would be covered by the sidebar. Trace R35, choose **Right pane** from the window toolbar and verify that R35 remains visible without pressing **Home**. Repeat with **Prefer local colors on this Mac even with AutoSave off** enabled on a fresh copy. After Escape, save only the test copy and run `python3 -B tests/check-preview-fixture.py "PATH"`. Restore any preferences changed for the test.
+
+#### Desktop check on 1.0.1
+
+Excel for Mac 16.118 loaded 1.0.1 from the signed, installed helper. With the sample at 75% zoom and two columns and three rows frozen, pressing **Control+Q** on Summary!R35 opened the native window. Choosing **Right pane** kept R35 selected and scrolled it into the first visible unfrozen column without pressing **Home**. The status remained **Temporary colors · Close before saving**. Switching to local colors removed the temporary Excel rule. After closing, saving and inspecting the disposable file, all nine original conditional rules, the 512 test cells including 262 prefilled cells, the hidden sheet and collapsed groups were intact. No preview rules remained. Excel retained a hidden add-in reference with no auto-open property. This test used AutoSave off.
 
 #### Additional desktop coverage on 1.0.0
 
@@ -323,7 +370,7 @@ The per-user installation was upgraded from 0.3.0 to 0.3.1 without restarting Ex
 
 The toolbar test dispatches actions within an offscreen AppKit panel. It checks the direction buttons, enabled and checked menu states, view switching, and delivery of one Escape action. It uses a local, nonpersistent WKWebView with no external scripts. The normal window measures 580 × 232 points including the toolbar on macOS 27.2.
 
-The WebKit integration test uses the packaged window styles and a simulated Excel host. It checks the 580 × 180 content area and the 480 × 160 minimum in light and dark appearance, grouped navigation, both directions, Enter, Escape after a worksheet click, and cleanup. The undocked Office dialog retains its separate tests.
+The WebKit integration test uses the packaged window styles and a simulated Excel host. It checks the 464 × 250 content area and the 464 × 160 minimum in light and dark appearance, grouped navigation, both directions, Enter, Escape after a worksheet click, and cleanup. The undocked Office dialog retains its separate tests.
 
 For a physical check use a fresh copy of the sample. Start in Summary!B2. Check both directions, the sidebar and ellipsis menus, the selected formula and values. Reopen the trace, click A5 and press Down, then Escape. Verify A6 was reached and B2 was restored. Completed checks for 0.3.0 below refer to that build.
 
