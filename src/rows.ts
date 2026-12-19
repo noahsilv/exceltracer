@@ -273,6 +273,21 @@ export class TraceOutline {
   // Keep hints in this trace only. A cell can have no direct references
   // and still have real children in the formula tree (e.g. =2+3).
   private hints=new Map<string,boolean>();
+  private loadedRows=0;
+  get historySize() { return this.loadedRows; }
+
+  // Returning always re-reads the root. Only reuse an expanded branch
+  // when the source, its value and its direct relationships still agree.
+  matches(current:Trace) {
+    const prev=this.loaded(this.root)!.trace;
+    return prev.sheetId===current.sheetId && prev.sheet===current.sheet && prev.address===current.address &&
+      prev.spill===current.spill && prev.formula===current.formula && prev.value===current.value &&
+      prev.related.length===current.related.length && prev.related.every((item,i)=>{
+        const now=current.related[i];
+        return item.sheetId===now.sheetId && item.sheet===now.sheet && item.label===now.label &&
+          item.address===now.address && item.value===now.value;
+      });
+  }
 
   constructor(trace:Trace,readonly mode:Mode) {
     this.root=this.attach(trace).root;
@@ -285,7 +300,9 @@ export class TraceOutline {
     const items=byWorksheet(references);
     const branch={root,trace,references,items,components:parsed.children || []};
     // The formula view retains every occurrence of a repeated range.
+    this.loadedRows++;
     const prepare=(member:TreeRow)=>{
+      this.loadedRows++;
       const box=member.ref && bounds(member.ref.address);
       if (box && size(box)>1) {
         groupRange(member,box);
@@ -294,7 +311,10 @@ export class TraceOutline {
       member.children?.forEach(prepare);
     };
     branch.components.forEach(prepare);
-    for (const item of items) if (item.group?.kind==='sheet') this.collapse(item);
+    for (const item of items) if (item.group?.kind==='sheet') {
+      this.loadedRows++;
+      this.collapse(item);
+    }
     this.branches.set(root,branch);
     this.remember(root,false,items.length>0);
     this.remember(root,true,branch.components.length>0);
@@ -308,6 +328,7 @@ export class TraceOutline {
     const group=row.group;
     if (group?.kind==='range' && !group.members) {
       group.members=splitRange(row,group);
+      this.loadedRows+=group.members.length;
       for (const child of group.members) if (child.group) this.collapse(child);
     }
     this.collapsed.delete(row);

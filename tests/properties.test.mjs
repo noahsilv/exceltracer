@@ -150,3 +150,45 @@ test('finished navigation releases retained views and the previous trace',async(
   assert.equal(nav.previousView,undefined);
   assert.equal(await nav.back(),undefined);
 });
+
+test('collapsed subdivisions still count toward the live navigation cache limit',()=>{
+  const outline=new TraceOutline(trace('', ['A1:A1000']),'dependents');
+  const row=outline.loaded(outline.root).references[0];
+  const start=outline.historySize;
+  outline.expand(row);
+  assert.equal(outline.historySize,start+1000);
+  outline.collapse(row);
+  outline.expand(row);
+  assert.equal(outline.historySize,start+1000,'reopening a loaded group counted it twice');
+  outline.attach(trace('', ['C2','D2'],'A1'),row.group.members[0]);
+  assert.ok(outline.historySize>=start+1003);
+});
+
+test('Back detects changes even if the source still has the same displayed result',()=>{
+  const before=trace('=A1+B1',['A1','B1']);
+  const outline=new TraceOutline(before,'inputs');
+  assert.equal(outline.matches(structuredClone(before)),true);
+  for (const change of [
+    {sheet:'Renamed'}, {sheetId:'b'}, {address:'C1'}, {value:'2'}, {spill:true},
+    {formula:'=A1-B1'}, {related:before.related.slice(0,1)},
+    {related:[...before.related].reverse()},
+    {related:before.related.map(item=>({...item,value:'7'}))}
+  ]) assert.equal(outline.matches({...before,...change}),false);
+});
+
+test('a large uncached view keeps its address and cannot displace other small snapshots',async()=>{
+  const nav=new Navigator(async(_,ref)=>trace('',['A2'],ref?.address),view=>view.size);
+  await nav.refresh('inputs');
+  const a={size:2},b={size:12001},c={size:5};
+  const ref=address=>({address,sheetId:'a'});
+  await nav.jump(ref('A3'),'inputs',a);
+  await nav.jump(ref('A4'),'inputs',b);
+  await nav.jump(ref('A5'),'dependents',c);
+  assert.equal(nav.previousView,c);
+  assert.deepEqual(await nav.back(false),ref('A5'));
+  assert.equal(nav.previousView,undefined);
+  assert.deepEqual(await nav.back(false),ref('A4'));
+  assert.equal(nav.previousView,a);
+  assert.deepEqual(await nav.back(false),ref('A3'));
+  assert.equal(nav.canGoBack,false);
+});

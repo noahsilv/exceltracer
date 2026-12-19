@@ -6,8 +6,9 @@ import { checkGrid } from './grid-check.js';
 import { TraceVisibility } from './preview.js';
 import { toggleMap, palette, included, readColors } from './map.js';
 import { TraceOutline } from './rows.js';
+let workbookEdit = 0, outlineEdit = 0;
 const cancelled = () => closing;
-const nav = new Navigator((mode, ref, select) => inspect(mode, ref, select, cancelled));
+const nav = new Navigator((mode, ref, select) => inspect(mode, ref, select, cancelled), view => view.outline.historySize);
 const visibility = new TraceVisibility();
 const byId = (id) => document.getElementById(id);
 const button = (id) => byId(id);
@@ -768,6 +769,7 @@ async function setTrace(focus = true, prior) {
     manualGridSelection = false;
     highlighted = undefined;
     outline = prior?.outline || new TraceOutline(nav.current, nav.mode);
+    outlineEdit = prior?.edit ?? workbookEdit;
     tree = outline.root;
     previewed = tree.ref;
     selected = prior?.selected || tree;
@@ -1102,7 +1104,7 @@ async function drill(row, mode) {
         return;
     }
     await leaveGroup(target);
-    await visit(target, () => nav.jump(target, mode, outline && { outline, selected: row }));
+    await visit(target, () => nav.jump(target, mode, outline && { outline, selected: row, edit: outlineEdit }));
     await setTrace();
 }
 async function shortcut(mode) {
@@ -1159,8 +1161,16 @@ async function back() {
     }
     else if (nav.canGoBack) {
         await leaveGroup();
-        const priorView = nav.previousView;
+        let priorView = nav.previousView;
         const via = await nav.back(false);
+        if (nav.current && via && (!priorView || priorView.edit !== workbookEdit || !priorView.outline.matches(nav.current))) {
+            // An edit can also invalidate a nested link without changing the
+            // root formula. Reopen the prior direct row only if it still exists.
+            const fresh = new TraceOutline(nav.current, nav.mode);
+            const link = fresh.loaded(fresh.root).references.find(row => row.ref?.sheetId === via.sheetId && row.ref.address === via.address);
+            const restored = link && fresh.reveal(link, inTree()) ? link : fresh.root;
+            priorView = { outline: fresh, selected: restored, edit: workbookEdit };
+        }
         await setTrace(false, priorView);
         if (tree) {
             const prior = flat.find(({ row }) => row === priorView?.selected) ||
@@ -1782,6 +1792,7 @@ Office.onReady(async (info) => {
     void Excel.run(async (ctx) => {
         ctx.workbook.onSelectionChanged.add(selectionChanged);
         ctx.workbook.worksheets.onActivated.add(selectionChanged);
+        ctx.workbook.worksheets.onChanged?.add(async () => { workbookEdit++; });
         ctx.workbook.onActivated.add(async () => { await selectionChanged(); resumePaneColors(); });
         ctx.workbook.onAutoSaveSettingChanged?.add(async () => {
             if (openedAt && !closing)

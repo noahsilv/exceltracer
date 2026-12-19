@@ -181,7 +181,8 @@ window.Excel = {
       onSelectionChanged:{add(fn){ onSelection=fn; }},
       onAutoSaveSettingChanged:{add(fn){window.changeAutoSave=fn;}},
       onActivated:{add(){}},
-      worksheets: {getItem: sheet,getItemOrNullObject:sheet,onActivated:{add(){}},getActiveWorksheet:()=>({
+      worksheets: {getItem: sheet,getItemOrNullObject:sheet,onActivated:{add(){}},
+        onChanged:{add(fn){window.workbookChanged=fn;}},getActiveWorksheet:()=>({
         id:window.activeSheet,name:'Empty sheet',load(){},
         getRange:()=>({conditionalFormats:{load(){},items:[]}}),
         getUsedRangeOrNullObject(){window.mapChecks++;return {isNullObject:true,load(){}};}

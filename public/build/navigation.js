@@ -1,6 +1,7 @@
 export class Navigator {
-    constructor(inspect) {
+    constructor(inspect, viewSize = () => 1) {
         this.inspect = inspect;
+        this.viewSize = viewSize;
         this.mode = 'inputs';
         this.trail = [];
     }
@@ -26,6 +27,19 @@ export class Navigator {
             this.trail.push({ cell: { sheetId, address }, mode: this.mode, via: { sheetId: target.sheetId, address: target.address }, view });
             if (this.trail.length > 100)
                 this.trail.shift();
+            // Keep 100 cheap addresses. Older or particularly large outlines
+            // can be rebuilt from a fresh inspection when the user goes Back.
+            let remaining = 12000;
+            for (let i = this.trail.length - 1; i >= 0; i--) {
+                const entry = this.trail[i];
+                if (entry.view === undefined)
+                    continue;
+                const size = this.viewSize(entry.view);
+                if (size > remaining)
+                    entry.view = undefined;
+                else
+                    remaining -= size;
+            }
         }
         this.current = next;
         this.mode = mode;

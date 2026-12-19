@@ -456,6 +456,43 @@ try {
   await page.keyboard.press('Escape');
   await closedAt('Summary!B2');
 
+  // A coauthor can replace the source formula while a separate list is
+  // active. Even if the change event is delayed, Back has a fresh inspection.
+  await page.evaluate(()=>commands.TraceInputs());
+  await step('ArrowDown','Cash Flow!B4');
+  await page.keyboard.press('Control+Shift+q');
+  await page.waitForFunction(()=>document.querySelector('#dependents').getAttribute('aria-pressed')==='true');
+  await page.evaluate(()=>{ window.oldSource=sample['Summary!B2'];sample['Summary!B2']=['=Debt!B4*2','200',['Debt!B4']]; });
+  await page.keyboard.press('ArrowUp');
+  await page.waitForFunction(()=>document.querySelector('#inputs').getAttribute('aria-pressed')==='true');
+  assert.equal(await page.locator('#formula').textContent(),'=Debt!B4*2','Back reused a stale formula');
+  assert.deepEqual(await locations(),['Summary!B2','Debt!B4']);
+  await page.waitForFunction(()=>window.active==='Summary!B2' && document.activeElement?.matches('#rows tr[aria-current=true]'));
+  await page.keyboard.press('Escape');
+  await closedAt('Summary!B2');
+  await page.evaluate(()=>{sample['Summary!B2']=window.oldSource;delete window.oldSource;});
+
+  // The same root value can conceal edits deeper in the old outline.
+  await page.evaluate(()=>commands.TraceInputs());
+  await step('ArrowDown','Cash Flow!B4');
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(()=>document.querySelectorAll('#rows tr').length===5);
+  await step('ArrowDown','Cash Flow!B2');
+  await page.keyboard.press('Control+Shift+q');
+  await page.waitForFunction(()=>document.querySelector('#dependents').getAttribute('aria-pressed')==='true');
+  await page.evaluate(async()=>{sample['Cash Flow!B4'][0]='=2*(B2-B3)/2';await workbookChanged();});
+  await page.keyboard.press('ArrowUp');
+  await page.waitForFunction(()=>document.querySelector('#inputs').getAttribute('aria-pressed')==='true' &&
+    window.active==='Summary!B2' && document.activeElement?.matches('#rows tr[aria-current=true]'));
+  assert.deepEqual(await locations(),['Summary!B2','Cash Flow!B4','Debt!B4']);
+  await step('ArrowDown','Cash Flow!B4');
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(()=>document.querySelector('#formula').textContent==='=2*(B2-B3)/2');
+  await page.keyboard.press('Escape');
+  await closedAt('Summary!B2');
+  await page.evaluate(()=>{sample['Cash Flow!B4'][0]='=B2-B3';});
+  console.log('Back refreshed an edited root and discarded a stale nested branch after a worksheet change.');
+
   // Pane-local Ctrl+Shift+Q must use dependents even while browsing a precedent.
   await page.evaluate(()=>commands.TraceInputs());
   await step('ArrowDown','Cash Flow!B4');

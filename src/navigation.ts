@@ -4,7 +4,10 @@ export class Navigator<View=undefined> {
   current?: Trace;
   mode: Mode = 'inputs';
   private trail: Array<{ cell: CellRef; mode: Mode; via: CellRef; view?: View }> = [];
-  constructor(private inspect: (mode: Mode, target?: CellRef, selectTarget?: boolean) => Promise<Trace>) {}
+  constructor(
+    private inspect: (mode: Mode, target?: CellRef, selectTarget?: boolean) => Promise<Trace>,
+    private viewSize: (view: View) => number = () => 1
+  ) {}
   get canGoBack() { return this.trail.length > 0; }
   get previousView() { return this.trail[this.trail.length-1]?.view; }
 
@@ -28,6 +31,16 @@ export class Navigator<View=undefined> {
       const { sheetId, address } = this.current;
       this.trail.push({ cell: { sheetId, address }, mode: this.mode, via: {sheetId:target.sheetId, address:target.address}, view });
       if (this.trail.length > 100) this.trail.shift();
+      // Keep 100 cheap addresses. Older or particularly large outlines
+      // can be rebuilt from a fresh inspection when the user goes Back.
+      let remaining=12_000;
+      for (let i=this.trail.length-1;i>=0;i--) {
+        const entry=this.trail[i];
+        if (entry.view===undefined) continue;
+        const size=this.viewSize(entry.view);
+        if (size>remaining) entry.view=undefined;
+        else remaining-=size;
+      }
     }
     this.current = next;
     this.mode = mode;

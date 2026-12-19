@@ -136,3 +136,81 @@ test('the R1C1 comparison survives a horizontal tile edge with no duplicate writ
   assert.equal(work.writes.find(([,f])=>f.custom.format.fill.color===palette.unique[1])[0],'A1');
   assert.ok(work.writes.some(([,f])=>f.custom.format.fill.color===palette.across[1]));
 });
+
+// Exercise the actual tile reader, color grouping, range writer and cleanup at
+// the supported size limit. The expected pattern uses the location of a known
+// fault and never calls mapKind or any of the production address helpers.
+test('every cell in a dense copy pattern gets the right color once, including boundary rows and columns',async t=>{
+  const old=globalThis.Excel;
+  t.after(()=>{globalThis.Excel=old;});
+  const stress=process.env.FT_STRESS==='1';
+  const rows=stress ? 1000:13, cols=stress ? 2000:499;
+  const top=1048576-rows,left=16384-cols;
+  const seen=new Uint8Array(rows*cols);
+  const changed=(r,c)=>r>=0 && c>=0 && (r*127+c*41)%401===1;
+  const original={type:'Custom',priority:1,
+    custom:{rule:{load(){},formula:'=A1="FormulaTrace.Map.030c881e"'}},
+    delete(){assert.fail('removed a lookalike user rule');}};
+  const rules=[original];
+  const bounds=rect(top,left,rows,cols);
+  const cell=a=>{
+    const [,col,row]=/^([A-Z]{1,3})([1-9][0-9]{0,6})$/.exec(a);
+    return [Number(row)-1-top,[...col].reduce((n,ch)=>n*26+ch.charCodeAt(0)-64,0)-1-left];
+  };
+  let calls=0;
+  const sheet={name:'Corner',load(){},getRange(){return {conditionalFormats:{items:rules,load(){}}};},
+    getUsedRangeOrNullObject(){return {...bounds,load(){}};},
+    getRangeByIndexes(r,c,h,w) {
+      calls++;
+      assert.ok(h*w<=12000 && r>=top && c>=left && r+h<=1048576 && c+w<=16384);
+      const formulasR1C1=Array.from({length:h},(_,y)=>Array.from({length:w},(_,x)=>
+        changed(r-top+y,c-left+x) ? '=RC1+R1C':'=RC1*R1C'));
+      return {load(){},formulasR1C1,valueTypes:formulasR1C1.map(row=>row.map(()=>'Double')),
+        getSpecialCellsOrNullObject(type){
+          return type==='Formulas'?{isNullObject:false,areas:{items:[rect(r,c,h,w)],load(){}}}:{isNullObject:true};
+        }};
+    },
+    getRanges(address) {
+      assert.ok(address.length<8192 && address.split(',').length<=128);
+      return {conditionalFormats:{add(type){
+        const rule={address,type,custom:{format:{font:{},fill:{}},rule:{load(){}}},
+          delete(){rules.splice(rules.indexOf(rule),1);}};
+        rules.push(rule);
+        return rule;
+      }}};
+    }
+  };
+  globalThis.Excel={run:fn=>fn({workbook:{worksheets:{getActiveWorksheet:()=>sheet}},async sync(){}})};
+  assert.match(await toggleMap(),/Mapped/);
+  assert.ok(calls>0 && calls<=Math.ceil(rows*cols/5000)+1);
+  for (const rule of rules.slice(1)) {
+    assert.equal(rule.priority,0);
+    assert.equal(rule.stopIfTrue,false);
+    assert.equal(rule.custom.format.font.color,'#000000');
+    for (const run of rule.address.split(',')) {
+      const [a,b=a]=run.split(':');
+      const [y0,x0]=cell(a),[y1,x1]=cell(b);
+      assert.ok(y0>=0 && y0<=y1 && y1<rows && x0>=0 && x0<=x1 && x1<cols);
+      for (let r=y0;r<=y1;r++) for (let c=x0;c<=x1;c++) {
+        const sameLeft=c>0 && changed(r,c)===changed(r,c-1);
+        const sameAbove=r>0 && changed(r,c)===changed(r-1,c);
+        const kind=sameLeft ? (sameAbove?'both':'across') : (sameAbove?'down':'unique');
+        assert.equal(rule.custom.format.fill.color,palette[kind][1]);
+        assert.equal(seen[r*cols+c]++,0);
+      }
+    }
+  }
+  assert.ok(seen.every(n=>n===1));
+  assert.match(await toggleMap(),/removed/);
+  assert.deepEqual(rules,[original]);
+});
+
+test('fragmented sheets and explicit blank mapping are rejected before fetching an unbounded rectangle',async t=>{
+  const used=rect(0,0,1048576,16384);
+  const work=fixture(t,{used,number:Array.from({length:513},(_,i)=>rect(i*3,0))});
+  await assert.rejects(toggleMap(),/fragmented/i);
+  await assert.rejects(toggleMap({empty:'#112233'}),/empty cells/i);
+  assert.equal(work.reads.length,0);
+  assert.equal(work.writes.length,0);
+  assert.deepEqual(work.rules,[work.retained]);
+});

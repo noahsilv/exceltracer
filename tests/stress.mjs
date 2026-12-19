@@ -76,10 +76,39 @@ async function navigation() {
   }
 }
 
+async function loadedHistory() {
+  const labels=Array.from({length:1500},(_,i)=>'B'+(2*i+1));
+  const nav=new Navigator(async(_mode,ref)=>trace(ref?.address || 'A1',labels),v=>v.outline.historySize);
+  await nav.refresh('dependents',true);
+  const base=measure();
+  let peak=0;
+  for (let i=0;i<100;i++) {
+    const outline=new TraceOutline(nav.current,'dependents');
+    const selected=outline.loaded(outline.root).references[0];
+    await nav.jump({address:'A'+(i+2),sheetId:'test'},'dependents',{outline,selected});
+    if (i%10===9) {
+      peak=Math.max(peak,measure()-base);
+      if (peak>64*1048576) break; // A regression should fail gently, never exhaust the process.
+    }
+  }
+  console.log('Live history retained', (peak/1048576).toFixed(2),'MiB for up to 100 real 1,500-link outlines.');
+  assert.ok(peak<24*1048576,'large loaded outlines retained by navigation history');
+  let views=0;
+  for (let i=100;i>0;i--) {
+    if(nav.previousView) views++;
+    assert.equal((await nav.back(false))?.address,'A'+(i+1));
+    assert.equal(nav.current.address,'A'+i);
+  }
+  assert.ok(views>0 && views<=8,'unexpected number of large snapshots');
+  assert.equal(nav.canGoBack,false);
+  nav.reset();
+}
+
 function measure() {
   global.gc();
   return process.memoryUsage().heapUsed;
 }
+await loadedHistory();
 deep(20000);
 wide(25000);
 wholeSheet();

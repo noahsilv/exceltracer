@@ -81,7 +81,9 @@ def expand(spec):
 
 
 def check(path, mapped):
-    assert path.parent.resolve()==out.resolve() and not path.is_symlink()
+    if not __debug__:
+        raise RuntimeError('Run without Python optimization so verification stays active')
+    assert not out.is_symlink() and path.parent.resolve()==out.resolve() and not path.is_symlink()
     assert re.fullmatch('Formula Trace Map [A-F0-9]{6}[.]xlsx',path.name)
     with ZipFile(path) as book:
         xml=ET.fromstring(book.read('xl/worksheets/sheet1.xml'))
@@ -100,9 +102,13 @@ def check(path, mapped):
     assert [valid[0].findtext(NS+'formula'+n) for n in '12']==['1','99']
     mapped_cells={}
     existing=[]
+    priorities=set()
     for entry in xml.iter(NS+'conditionalFormatting'):
         for rule in entry.findall(NS+'cfRule'):
             formula=rule.findtext(NS+'formula','')
+            priority=int(rule.get('priority'))
+            assert priority not in priorities, 'Duplicate rule priorities'
+            priorities.add(priority)
             style=styles.find(NS+'dxfs')[int(rule.get('dxfId'))]
             color=style.find('.//'+NS+'bgColor').get('rgb')[-6:]
             if 'FormulaTrace.Map.' in formula:
@@ -110,6 +116,7 @@ def check(path, mapped):
                     assert cell not in mapped_cells, cell
                     mapped_cells[cell]=color
             else:
+                assert not mapped or priority==max(int(r.get('priority')) for r in xml.iter(NS+'cfRule')), 'Map obscured by an older rule'
                 existing.append((entry.get('sqref'),formula,color))
     assert existing==[('D4:F6','$B4=13','AC88DF')],existing
     want={key:colors[kind] for key,kind in expected.items()} if mapped else {}
