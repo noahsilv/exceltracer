@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { testLongFormula } from './long-formula.mjs';
+import { testPanelDensity } from './panel-density.mjs';
 import {verifyVisuals,checkDisclosure,checkNumbers,saveScreen,checkPreviewVisuals} from './visuals.mjs';
 import { once,EventEmitter } from 'node:events';
 import { readFile } from 'node:fs/promises';
@@ -113,6 +114,7 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
     assert.equal(await child.evaluate(()=>typeof window.Office),'undefined');
   }
   try {
+    await testPanelDensity(context,markup);
     await pane.goto('https://localhost:'+server.address().port+'/index.html');
     await pane.waitForFunction(()=>window.commands?.TraceInputs && document.querySelectorAll('#rows tr').length===3);
     await pane.evaluate(()=>commands.TraceInputs());

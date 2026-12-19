@@ -14,7 +14,8 @@
   --selected-label: color-mix(in srgb, var(--accent) 39%, CanvasText);
   --reference: color-mix(in srgb, var(--tint) 36%, var(--surface));
   --bar: color-mix(in srgb, CanvasText 4%, var(--surface));
-  --row-height: 29px;
+  --row-height: 24px;
+  --formula-inset: 3px;
   font: 13px/1.3 -apple-system, system-ui, sans-serif;
   background: var(--surface);
   color: var(--label);
@@ -51,18 +52,18 @@ code {
 }
 code:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 4px }
 .summary, footer { display: flex; align-items: center; flex: none; gap: 7px; min-width: 0 }
-.summary { min-height: 34px; border-bottom: 1px solid var(--rule); padding: 0 9px 0 14px }
+.summary { min-height: 32px; border-bottom: 1px solid var(--rule); padding: 0 9px 0 14px }
 #step, #status, #tint { overflow: hidden; text-overflow: ellipsis }
 #step, #list { color: var(--link); font-size: 12px; font-weight: 500 }
 #step { flex: none; max-width: 38% }
 /* Leave space for the sticky header and a selected row, including
    when both the source and the selected reference have long formulas. */
-#formula { flex: 1; border-block: 4px solid transparent; max-height: clamp(42px, 33vh, 220px) }
+#formula { flex: 1; border-block: var(--formula-inset) solid transparent; max-height: clamp(42px, 33vh, 220px) }
 mark { color: CanvasText; background: var(--reference); vertical-align: baseline; border-radius: 3px }
 #scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 7px; scrollbar-width: thin }
 table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed }
 th, td { white-space: nowrap; text-align: start; overflow: hidden; text-overflow: ellipsis; padding: 0 7px }
-th { position: sticky; top: 0; z-index: 1; height: 23px; background: var(--surface); color: var(--secondary); font-size: 11px; font-weight: 500 }
+th { position: sticky; top: 0; z-index: 1; height: 21px; background: var(--surface); color: var(--secondary); font-size: 11px; font-weight: 500 }
 th:nth-child(2) { width: 19% }
 th:nth-child(3) { width: 33% }
 /* Offset the right-hand selection stroke so the header and digits share one edge. */
@@ -101,7 +102,7 @@ tr[aria-expanded] .twisty::before {
   width: 5px; height: 5px; border: solid currentColor; border-width: 1.4px 1.4px 0 0; transform: rotate(45deg);
 }
 tr[aria-expanded=true] .twisty::before { transform: translateY(-1px) rotate(135deg) }
-footer { min-height: 30px; color: var(--secondary); background: var(--bar); border-top: 1px solid var(--rule); padding: 2px 8px 2px 13px; font-size: 11.5px; gap: 5px }
+footer { min-height: 28px; color: var(--secondary); background: var(--bar); border-top: 1px solid var(--rule); padding: 2px 8px 2px 13px; font-size: 11.5px; gap: 5px }
 #target-formula { max-width: 30%; font-size: 11.5px; line-height: 16px; border-right: 1px solid var(--rule); padding-right: 8px; margin-right: 3px }
 footer:has(#target-formula.long) { flex-wrap: wrap; row-gap: 2px }
 footer #target-formula.long {
@@ -113,11 +114,9 @@ footer #target-formula.long {
 #tint[data-mode=colored]::before { content: ""; display: inline-block; height: 7px; width: 7px; border-radius: 2px; background: var(--tint); margin-right: 4px; box-shadow: inset 0 0 0 .6px var(--rule) }
 kbd { font: inherit; font-size: 11px; background: var(--surface); border-radius: 5px; padding: 1px 4px; box-shadow: 0 1px 1px var(--rule), 0 0 0 .6px var(--rule) }
 @media (max-height: 176px) {
-  :root { --row-height: 24px }
+  :root { --formula-inset: 2px }
   .summary { min-height: 30px }
   #formula { max-height: 42px }
-  th { height: 21px }
-  footer { min-height: 28px }
 }
 @media (max-width: 538px) {
   footer { gap: 2px; padding-inline: 7px }
@@ -126,7 +125,7 @@ kbd { font: inherit; font-size: 11px; background: var(--surface); border-radius:
   #target-formula { max-width: 22% }
 }
 @supports (height: round(down, 30px, 10px)) {
-  #formula { max-height: calc(8px + round(down, clamp(34px, 33vh - 8px, 204px), 17px)) }
+  #formula { max-height: calc(2 * var(--formula-inset) + round(down, clamp(34px, 33vh - 8px, 204px), 17px)) }
   footer #target-formula.long { max-height: round(down, clamp(32px, 18vh, 112px), 16px) }
 }
 @media (prefers-contrast: more) {

@@ -231,10 +231,11 @@ function fitRows(scroll) {
         return;
     const heightAvailable = Math.min(scroll.clientHeight, scroll.getBoundingClientRect().height - 2 * scroll.clientTop);
     const room = heightAvailable - scroll.querySelector('thead').getBoundingClientRect().height;
-    if (room < 19)
+    // Keep the 20px disclosure target entirely within its own row.
+    if (room < 20)
         return;
     const old = row.getBoundingClientRect().height;
-    const count = Math.max(1, Math.min(Math.floor(room / 19), Math.round(room / preferred)));
+    const count = Math.max(1, Math.min(Math.floor(room / 20), Math.round(room / preferred)));
     const height = Math.floor(room * 64 / count) / 64;
     if (Math.abs(height - old) < .02)
         return;
@@ -250,11 +251,18 @@ function revealActive(index) {
     const top = scroller.getBoundingClientRect().top + scroller.clientTop;
     const head = scroller.querySelector('thead').getBoundingClientRect().height;
     const rect = selected.getBoundingClientRect();
-    const bottom = top + scroller.clientHeight - 1;
+    const bottom = top + scroller.clientHeight - (macToolbar ? 0 : 1);
     const nextEnd = body.rows[index + 1]?.getBoundingClientRect().bottom;
     const end = nextEnd && latest?.rows[index]?.expanded === 'true' && nextEnd - rect.top <= bottom - top - head
         ? nextEnd : rect.bottom;
-    if (rect.top < top + head)
+    // The Mac table fits a whole number of rows. Round the absolute scroll
+    // position once so fractional row heights never clip the opposite edge.
+    if (macToolbar) {
+        const delta = rect.top < top + head ? rect.top - top - head : Math.max(0, end - bottom);
+        if (Math.abs(delta) > .5)
+            scroller.scrollTop = Math.round(scroller.scrollTop + delta);
+    }
+    else if (rect.top < top + head)
         scroller.scrollTop -= Math.ceil(top + head - rect.top);
     else if (end > bottom)
         scroller.scrollTop += Math.ceil(end - bottom);
