@@ -3,12 +3,12 @@ import test from 'node:test';
 import { toggleMap, palette } from '../public/build/map.js';
 
 const rect=(rowIndex,columnIndex,rowCount=1,columnCount=1)=>({rowIndex,columnIndex,rowCount,columnCount});
-function fixture(t,{used,number=[],formula=[],oversized=false,stopOnWrite=false}) {
+function fixture(t,{used,number=[],formula=[],oversized=false,stopOnWrite=false,failOnBatch=0}) {
   const old=globalThis.Excel;
   t.after(()=>{globalThis.Excel=old;});
   const retained={type:'Custom',priority:1,custom:{rule:{formula:'=C2>0',load(){}}},delete(){assert.fail('deleted an existing rule');}};
   const rules=[retained], writes=[], reads=[];
-  let cancelled=false;
+  let cancelled=false,acknowledged=0,batches=0;
   const special=items=>({load(){},isNullObject:!items.length,areaCount:items.length,
     cellCount:oversized?-1:items.reduce((sum,r)=>sum+r.rowCount*r.columnCount,0),areas:{items,load(){}}});
   const has=(areas,r,c)=>areas.some(a=>r>=a.rowIndex && r<a.rowIndex+a.rowCount && c>=a.columnIndex && c<a.columnIndex+a.columnCount);
@@ -32,7 +32,13 @@ function fixture(t,{used,number=[],formula=[],oversized=false,stopOnWrite=false}
     }}};}
   };
   globalThis.Excel={run:fn=>fn({workbook:{worksheets:{getActiveWorksheet:()=>sheet}},
-    async sync(){if (stopOnWrite && writes.length) cancelled=true;}})};
+    async sync(){
+      if (stopOnWrite && writes.length) cancelled=true;
+      if (writes.length>acknowledged) {
+        acknowledged=writes.length;
+        if (++batches===failOnBatch) throw Error('interrupted sync');
+      }
+    }})};
   return {reads,writes,rules,retained,stop:()=>cancelled};
 }
 
@@ -61,6 +67,39 @@ test('cancelling a map between tiles removes only the partial map',async t=>{
   assert.deepEqual(work.rules,[work.retained]);
 });
 
+test('a failed sync after several tiles rolls the map back and the next toggle succeeds',async t=>{
+  const used=rect(0,0,24001,1);
+  const work=fixture(t,{used,number:[used],failOnBatch:3});
+  await assert.rejects(toggleMap(),/interrupted sync/);
+  assert.equal(work.writes.length,3);
+  assert.deepEqual(work.rules,[work.retained]);
+  assert.match(await toggleMap(),/Mapped 24,?001 cells/);
+  assert.equal(work.rules.length,6);
+  assert.match(await toggleMap(),/removed/);
+  assert.deepEqual(work.rules,[work.retained]);
+});
+
+test('custom colors keep readable ink on pale, dark and midtone backgrounds',async t=>{
+  const used=rect(0,0);
+  const work=fixture(t,{used,number:[used]});
+  const encoded=v=>v.toString(16).padStart(2,'0');
+  const linear=v=>v<=10 ? v/3294.6 : ((v/255+.055)/1.055)**2.4;
+  for(let i=0;i<256;i++) for(const rgb of [[i,i,i],[i,(i*43)%256,255-i]]) {
+    const color='#'+rgb.map(encoded).join('');
+    await toggleMap({number:color});
+    const format=work.writes.at(-1)[1].custom.format;
+    assert.equal(format.fill.color,color);
+    const [r,g,b]=rgb.map(linear);
+    const light=.2126*r+.7152*g+.0722*b;
+    const ink=format.font.color;
+    assert.ok(['#FFFFFF','#000000'].includes(ink));
+    const contrast=ink==='#FFFFFF'?1.05/(light+.05):(light+.05)/.05;
+    assert.ok(contrast>=4.5, color+' contrast '+contrast);
+    await toggleMap();
+    assert.deepEqual(work.reads.splice(0),[[0,0,1,1]]);
+    assert.deepEqual(work.rules,[work.retained]);
+  }
+});
 
 function fixtureGrid(t) {
   const old=globalThis.Excel;

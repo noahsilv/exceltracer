@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
+import { testMap } from './map.mjs';
 import { testLongFormula } from './long-formula.mjs';
 import {verifyVisuals,checkDisclosure,checkNumbers} from './visuals.mjs';
 import {testWindow} from './dialog.mjs';
@@ -1157,6 +1158,7 @@ try {
   await testLongFormula(page,async()=>page,'Right pane');
   assert.deepEqual(errors,[]);
   console.log('Browser trace passed with simulated Office selection and real pane keyboard events.');
+  await testMap(browser,'https://localhost:'+server.port,host);
   await testWindow(browser,'https://localhost:'+server.port,host);
   await testMacPanel(browser,host,process.argv[2]==='--packaged'?process.argv[3]:undefined);
 } finally {

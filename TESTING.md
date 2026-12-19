@@ -36,9 +36,9 @@ git diff --exit-code -- public/build portable
 
 `npm run test:stress` uses a 192 MiB Node heap limit and one test file at a time. The default is 50,000 trials per property. The longer run doubles this to 500,000 generated cases in all using seed 314159. The [Mac workflow](.github/workflows/test.yml) runs the ordinary tests, WebKit, packaging and the native checks on Apple silicon and Intel. Run the extended stress suite separately.
 
-- The local suite passed 122 tests. The extended run included 24,000 simulated preview changes, 4,000 spill and visibility cycles, 100,000 queued key events, 20,000 levels of depth, 25,000 links in one list, whole-sheet subdivisions, 26,000 ordinary jumps and 96 further 5,000-link lists.
+- The local suite passed 124 tests. The extended run included 24,000 simulated preview changes, 4,000 spill and visibility cycles, 100,000 queued key events, 20,000 levels of depth, 25,000 links in one list, whole-sheet subdivisions, 26,000 ordinary jumps and 96 further 5,000-link lists.
 - A million formula comparisons detected all 10,000 deliberately changed operators. The simulated two-million-cell grid ending at XFD1048576 checked the color of every cell and verified one write per cell. A separate sparse case placed values at A1 and XFD1048576 without reading the empty rectangle.
-- Peak retained Node heap for 100 successive 1,500-link views fell from 39.04 MiB to 2.96 MiB with all 100 return addresses available. In a separate repeated workload the post-collection heap grew by 0.15 MiB. These figures describe the test process. They cannot establish how much memory Excel or WebKit will use.
+- Peak retained Node heap for 100 successive 1,500-link views fell from 39.04 MiB to 2.96 MiB with all 100 return addresses available. In a separate repeated workload the post-collection heap grew by 0.15–0.16 MiB across two runs. These figures describe the test process. They cannot establish how much memory Excel or WebKit will use.
 - WebKit and Chromium checks cover an 8,192-character formula with 198 links, independent scrolling, both appearances, narrow widths, keyboard navigation, Escape, focus, settings and 100 extra open-and-close sessions per engine.
 - The native suite includes 10,000 grid layouts, gaps, frozen headers, window placement, Liquid Glass controls, focus handling and keyboard cleanup. The package test also checks both architectures, startup, loopback HTTPS, isolated setup and removal. See [signing and release verification](MAC-DIRECT.md#sign-and-notarize-the-installer).
 
@@ -47,6 +47,12 @@ Run `FT_IDLE_STRESS=1 npm run test:browser` to exercise the real 90-second previ
 #### Repeated helper startup
 
 After building a Mac package, run `npm run test:pkg -- --browser --stress`. For a signed release with its ticket attached, add `--release`. The extra workload uses the extracted app’s own Node binary, a temporary home, a mock Keychain and an ephemeral loopback port. It cycles 20 times with four concurrent readers and compares all 2,200 responses with the original assets. The signed test process held 15 descriptors at each sample after shutdown. Heap use after garbage collection increased by 0.25 MiB. The check observed one initial mock approval, no lingering listener and no extra prompt across restarts. Actual user prompts still depend on macOS policy and signing continuity.
+
+#### Formula Map in the isolated Office host
+
+WebKit and Chromium ran the signed package’s pane against the same 24-cell pattern used below. The keyboard shortcut mapped all 24 cells. The ribbon removed the map from a reloaded copy of the simulated host’s rule list. The pane mapped four cells in unique-only mode, then all 48 cells with blanks enabled. Escape during a held write rolled back the map and left the original rule intact. The browser test checks a serialized copy of the rules. Saving and reopening an actual Excel file requires the separate desktop check below.
+
+A simulated sync failure during the third batch of a 24,001-cell map left only the original rule. Both remapping and clearing then succeeded. The requested font and fill colors met a contrast ratio of at least 4.5 to 1 in 512 custom palette cases. A host can apply its own selection shade over these colors.
 
 #### Formula Map in desktop Excel
 

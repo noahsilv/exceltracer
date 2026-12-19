@@ -182,6 +182,8 @@ The map uses the sheet’s value area. On sheets spanning more than two million 
 
 **Upgrade** — Quit Formula Trace from the Mac app, install the [new package](https://github.com/noahsilv/exceltracer/releases/download/v0.3.8/Formula-Trace-0.3.8.pkg) and reopen it from **Go → Home → Applications**. Keep the existing certificate and manifest. Use **Check connection**, then **Add-in options → Reload** in Excel if the pane was already open. Expand **Keyboard shortcuts** and look for **Formula Trace 0.3.8**. If Excel still shows an older version, save your work before restarting Excel.
 
+To check the installed version, use the number in **Keyboard shortcuts**. Excel may separately display `1.2.0.0`, the version of the add-in manifest used across app updates.
+
 **Keychain approval** — Moving from a locally built preview to the signed app can require approval for the new signing identity. If prompted, choose **Authorize saved key** in Formula Trace. Only approve **Formula Trace for Excel localhost key**. **Always Allow** lets this app reuse that item. **Allow** works once. The app checks its own key silently during normal startup. macOS controls future approvals. **Renew certificate** is for an expired or missing certificate or key.
 
 **Remove** — Choose **Remove setup** in Formula Trace before moving the app to the Trash. This stops the helper, unregisters its login item, revokes the managed certificate, deletes its key and removes an unchanged manifest created by the app. If a step fails, follow the message and retry. A manually copied manifest may need [separate removal](#if-macos-protects-the-excel-folder). Leave other add-ins in place.
