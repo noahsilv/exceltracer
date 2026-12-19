@@ -269,9 +269,9 @@ Use Node.js 22 or later and run `npm ci`. Run `npm run build:portable` to rebuil
 
 ### Build the Mac installer
 
-The [release download](https://github.com/noahsilv/exceltracer/releases/download/v0.3.8/Formula-Trace-0.3.8.pkg) is signed and notarized. For a local development package, use Apple’s Command Line Tools and the macOS SDK. Run `npm run package:mac` and `npm run test:pkg -- --browser` after the setup above. The build verifies the official Node.js installer’s checksum and signature, the synthetic workbook and the list of included assets.
+The [release download](https://github.com/noahsilv/exceltracer/releases/download/v0.3.8/Formula-Trace-0.3.8.pkg) is signed and notarized. For a local development package, use Apple’s Command Line Tools and the macOS SDK. Run `npm run package:mac` and `npm run test:pkg -- --browser --stress` after the setup above. The build verifies the official Node.js installer’s checksum and signature, the synthetic workbook and the list of included assets.
 
-The local preview and development ZIP in `dist/` are unsigned. For distribution follow the [Developer ID signing and notarization steps](MAC-DIRECT.md#sign-and-notarize-the-installer). Validate a signed release with `npm run test:pkg -- --release --browser`.
+The local preview and development ZIP in `dist/` are unsigned. For distribution follow the [Developer ID signing and notarization steps](MAC-DIRECT.md#sign-and-notarize-the-installer). Validate a signed release with `npm run test:pkg -- --release --browser --stress`.
 
 To verify your download, put the [SHA-256 file](https://github.com/noahsilv/exceltracer/releases/download/v0.3.8/Formula-Trace-0.3.8.pkg.sha256) beside the package and run `shasum -a 256 -c Formula-Trace-0.3.8.pkg.sha256` in that folder.
 

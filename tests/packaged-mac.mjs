@@ -50,14 +50,56 @@ const options = {
     revoke(){ca=undefined;}
   }
 };
-async function request(file,status=200) {
+async function request(file,status=200,agent=false) {
   const response=await new Promise((accept,reject)=>{
-    https.get({hostname:'localhost',port:session.port,path:'/'+file,ca,agent:false},accept).on('error',reject);
+    https.get({hostname:'localhost',port:session.port,path:'/'+file,ca,agent},accept).on('error',reject);
   });
   assert.equal(response.statusCode,status,file);
   const data=[];
   for await (const chunk of response) data.push(chunk);
   return Buffer.concat(data);
+}
+async function cycleAssets() {
+  // Use only this test's ephemeral port, synthetic trust receipt and mock
+  // Keychain. The installed app and its production port stay untouched.
+  const expected=new Map();
+  for (const file of files) expected.set(file,await readFile('public/'+file));
+  const rounds=20, requestsPerFile=5, streams=4;
+  const samples=[];
+  assert.ok(global.gc,'Pass --expose-gc with --stress');
+  for (let round=0; round<rounds; ++round) {
+    const agent=new https.Agent({keepAlive:true,maxSockets:streams,maxFreeSockets:streams});
+    const total=files.length*requestsPerFile;
+    try {
+      await Promise.all(Array.from({length:streams},async(_,index)=>{
+        for (let n=index;n<total;n+=streams) {
+          const file=files[n%files.length];
+          assert.ok((await request(file,200,agent)).equals(expected.get(file)),file);
+        }
+      }));
+    } finally {
+      agent.destroy();
+      session.close();
+    }
+    // Let the close callbacks run before sampling this process's descriptors.
+    await new Promise(resolve=>setTimeout(resolve,75));
+    global.gc();
+    const descriptors=(await readdir('/dev/fd')).length;
+    const listeners=process.getActiveResourcesInfo().filter(kind=>kind==='TCPServerWrap').length;
+    assert.equal(listeners,0,'a closed helper still owns a listener');
+    samples.push({descriptors,heap:process.memoryUsage().heapUsed});
+    session=await serveDirect({...options,operation:'start'});
+    assert.equal(prompts,1,'restart requested another approval');
+    assert.equal(keys.size,1,'unexpected stored identity count');
+  }
+  const first=samples[0],last=samples.at(-1);
+  const heap=(last.heap-first.heap)/1048576;
+  const maximum=Math.max(...samples.map(item=>item.descriptors));
+  console.log(rounds*files.length*requestsPerFile,'verified HTTPS reads over',rounds,
+    'isolated restarts. Open descriptors',first.descriptors,'→',last.descriptors,
+    'peak',maximum,'post-GC heap change',heap.toFixed(2),'MiB.');
+  assert.ok(last.descriptors<=first.descriptors+4 && maximum<=first.descriptors+8,'descriptors accumulated');
+  assert.ok(heap<12,'more than 12 MiB retained across isolated restarts');
 }
 try {
   session=await serveDirect({...options,operation:'setup'});
@@ -73,6 +115,7 @@ try {
   session=await serveDirect({...options,operation:'start'});
   await session.check();
   assert.equal(prompts,1);
+  if (process.argv[3]==='--stress') await cycleAssets();
   const before=process.cpuUsage(), start=performance.now(), rss=process.memoryUsage.rss();
   await new Promise(resolve=>setTimeout(resolve,2000));
   const cpu=process.cpuUsage(before);

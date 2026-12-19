@@ -5,11 +5,16 @@ cd "$(dirname "$0")/../.."
 version=$(node -p 'require("./package.json").version')
 product="Formula-Trace-$version-macos-universal-unsigned.pkg"
 release=false
-if [[ ${1:-} == --release ]]; then
-  release=true
-  product="Formula-Trace-$version.pkg"
-  shift
-fi
+browser=false
+stress=false
+for flag in "$@"; do
+  case "$flag" in
+    --release) release=true; product="Formula-Trace-$version.pkg" ;;
+    --browser) browser=true ;;
+    --stress) stress=true ;;
+    *) echo 'Usage: npm run test:pkg -- [--release] [--browser] [--stress]' >&2; exit 2 ;;
+  esac
+done
 pkg="$PWD/dist/$product"
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/formula-trace-check.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
@@ -97,8 +102,12 @@ if (( ${sdk%%.*} >= 26 )); then
   done
   echo "Verified AppKit Liquid Glass, toolbar and picker imports on Apple silicon and Intel."
 fi
-"$contents/Helpers/node" tests/packaged-mac.mjs "$app"
-if [[ ${1:-} == --browser ]]; then
+if $stress; then
+  "$contents/Helpers/node" --max-old-space-size=192 --expose-gc tests/packaged-mac.mjs "$app" --stress
+else
+  "$contents/Helpers/node" tests/packaged-mac.mjs "$app"
+fi
+if $browser; then
   echo "Testing the extracted add-in in headless WebKit after a quiet restart."
   "$contents/Helpers/node" tests/browser/trace.mjs --packaged "$contents/Resources"
 fi

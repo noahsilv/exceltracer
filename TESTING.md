@@ -42,6 +42,10 @@ git diff --exit-code -- public/build portable
 - WebKit and Chromium checks cover an 8,192-character formula with 198 links, independent scrolling, both appearances, narrow widths, keyboard navigation, Escape, focus, settings and 100 extra open-and-close sessions per engine.
 - The native suite includes 10,000 grid layouts, gaps, frozen headers, window placement, Liquid Glass controls, focus handling and keyboard cleanup. The package test also checks both architectures, startup, loopback HTTPS, isolated setup and removal. See [signing and release verification](MAC-DIRECT.md#sign-and-notarize-the-installer).
 
+#### Repeated helper startup
+
+After building a Mac package, run `npm run test:pkg -- --browser --stress`. For a signed release with its ticket attached, add `--release`. The extra workload uses the extracted app’s own Node binary, a temporary home, a mock Keychain and an ephemeral loopback port. It cycles 20 times with four concurrent readers and compares all 2,200 responses with the original assets. The signed test process held 15 descriptors at each sample after shutdown. Heap use after garbage collection increased by 0.25 MiB. The check observed one initial mock approval, no lingering listener and no extra prompt across restarts. Actual user prompts still depend on macOS policy and signing continuity.
+
 #### Formula Map in desktop Excel
 
 The category comparison follows [Arixcel’s public guide](https://www.arixcel.com/explorer/functions/map). Formula Trace maps the active worksheet only. The test deliberately puts an exception in E5 of a D4:F6 copy pattern. Its left and upper neighbors are consistent with a copied multiplication. The exception uses addition. The first formula in a block also has no matching predecessor.

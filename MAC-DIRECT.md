@@ -89,7 +89,7 @@ xcrun notarytool submit "dist/$product" --keychain-profile "$NOTARY_PROFILE" --w
 test "$(plutil -extract status raw "dist/$product.notary.json")" = Accepted
 xcrun stapler staple "dist/$product"
 (cd dist && shasum -a 256 "$product" > "$product.sha256")
-npm run test:pkg -- --release --browser
+npm run test:pkg -- --release --browser --stress
 ```
 
 Signing uses the exact tested payload, signs the private runtime and launcher with a secure timestamp and hardened runtime, and grants JIT only to the private runtime. The signed product gets its own welcome screen. If submission is interrupted, check the submission ID or history before retrying. Compute the distribution checksum after stapling. Publish only the verified `.pkg` and its `.sha256` file. Leave the local preview and notarization response out of the release.
