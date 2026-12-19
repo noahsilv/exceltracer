@@ -202,7 +202,7 @@ export function traceTree(trace, mode) {
         const word = part.text.replace(/^@\s*/, '').replace(/#?%+$/, '').replace(/#$/, '').trimEnd();
         const bang = word.lastIndexOf('!');
         const sheet = bang < 0 ? trace.sheet : word.slice(0, bang).replace(/^'|'$/g, '').replace(/''/g, "'");
-        const source = word.slice(bang + 1).replace(/\s*:\s*/g, ':');
+        const source = word.slice(bang + 1).split(':').map(piece => piece.trim()).join(':');
         const addr = plain(source);
         const box = bounds(source);
         const i = box ? match(sheet, addr, box) : -1;

@@ -3,7 +3,8 @@ export const palette = {
   both: ['Copied across and down', '#CDC5AA'], unique: ['Unique formula', '#FFC75C'],
   sheet: ['Other worksheet', '#FFAB70'], external: ['Other workbook', '#F09BB1'],
   constant: ['Formula with only constants', '#E3CAF4'], number: ['Number or logical value', '#FFF98A'],
-  text: ['Text label', '#E3EFF2']
+  validation: ['Validated input', '#A7E8DA'], text: ['Text label', '#E3EFF2'],
+  empty: ['Empty cell', '#E8EDF2']
 } as const;
 export type Kind = keyof typeof palette;
 export type MapColors = Partial<Record<Kind,string>>;
@@ -17,13 +18,14 @@ export function readColors(): MapColors {
 
 // A constant, identifiable rule survives save/reopen without changing base fills.
 const marker = '="FormulaTrace.Map.030c881e"="FormulaTrace.Map.030c881e"';
-export function mapKind(formula: string, left: string, above: string, valueType: string): Kind | undefined {
+export function mapKind(formula: string, left: string, above: string, valueType: string, analyze=true): Kind | undefined {
   if (!formula) {
     if (valueType === 'Empty') return;
     return valueType === 'String' ? 'text' : 'number';
   }
   if (formula === left) return formula === above ? 'both' : 'across';
   if (formula === above) return 'down';
+  if (!analyze) return 'unique';
   const syntax = formula.replace(/"(?:[^"]|"")*"/g, '""');
   // Brackets also occur in relative R1C1 references and table columns. A workbook
   // token belongs to the sheet qualifier immediately preceding an exclamation mark.
@@ -43,8 +45,10 @@ export function mapKind(formula: string, left: string, above: string, valueType:
       else if (!depth && source[i]==='!') return 'sheet';
     }
   }
-  // Only positively identify expressions made up of literals and operators.
-  if (/^(?:[=+\-*/^%&<>().,\s\d]|""|TRUE\b|FALSE\b|\dE[+-]?\d)+$/i.test(syntax)) return 'constant';
+  // Recognize literal-only arguments of known functions. Names, user-defined
+  // functions and INDIRECT can carry links even when no cell token is visible.
+  const literals=syntax.replace(/\b(?:SUM|PRODUCT|AVERAGE|MIN|MAX|ABS|ROUND|ROUNDUP|ROUNDDOWN|IF|AND|OR|NOT|PI|DATE|TIME|INT|MOD|POWER|SQRT)\s*\(/gi,'(');
+  if (/^(?:[=+\-*/^%&<>().,\s\d]|""|TRUE\b|FALSE\b|\dE[+-]?\d)+$/i.test(literals)) return 'constant';
   return 'unique';
 }
 function column(index: number) {
@@ -69,72 +73,172 @@ async function removeMap(sheet: Excel.Worksheet, ctx: Excel.RequestContext) {
   if (ours.length) await ctx.sync();
   return ours.length;
 }
-export async function toggleMap(colors: MapColors = {}): Promise<string> {
-  return Excel.run(async ctx => {
-    const sheet = ctx.workbook.worksheets.getActiveWorksheet();
+type Block=Pick<Excel.Range,'rowIndex'|'columnIndex'|'rowCount'|'columnCount'>;
+const maxMapCells=2_000_000, maxMapAreas=512, maxTile=12_000;
+const areaProperties='items/rowIndex,items/columnIndex,items/rowCount,items/columnCount';
+
+// Excel can report the entire 17-billion-cell sheet as "used" for two
+// distant values. Fetch counts first and only load occupied rectangles.
+// RangeAreas.cellCount is -1 on overflow. Never treat that as an empty sheet.
+async function mapBlocks(used:Excel.Range,sync:()=>Promise<void>):Promise<Block[]> {
+  if (used.rowCount*used.columnCount<=maxMapCells) return [used];
+  const cells=[used.getSpecialCellsOrNullObject('Constants'),used.getSpecialCellsOrNullObject('Formulas')];
+  for (const parts of cells) parts.load('areaCount,cellCount');
+  await sync();
+  const present=cells.filter(parts=>!parts.isNullObject);
+  let total=0,areas=0;
+  for (const parts of present) {
+    total+=parts.cellCount;
+    areas+=parts.areaCount;
+    if (!Number.isSafeInteger(total) || !Number.isSafeInteger(areas) || parts.cellCount<0 ||
+        total>maxMapCells || areas>maxMapAreas)
+      throw Error('This sheet is too large or fragmented to map safely. Try a smaller sheet.');
+  }
+  for (const parts of present) parts.areas.load(areaProperties);
+  if (present.length) await sync();
+  return present.flatMap(parts=>parts.areas.items);
+}
+
+// Read one extra row and column at tile boundaries so relative formulas
+// compare with the true neighbors. Never apply a rule to that overlap.
+function* tiles(block:Block) {
+  const width=Math.min(block.columnCount,maxTile/2-1);
+  const height=Math.floor(maxTile/(width+1))-1;
+  for (let y=0;y<block.rowCount;y+=height) {
+    for (let x=0;x<block.columnCount;x+=width) {
+      yield {top:block.rowIndex+y,left:block.columnIndex+x,
+        rows:Math.min(height,block.rowCount-y),cols:Math.min(width,block.columnCount-x)};
+    }
+  }
+}
+
+export interface MapOptions {
+  cancelled?:()=>boolean;
+  analyze?:boolean;
+  uniqueOnly?:boolean;
+}
+export const included=(kind:Kind,colors:MapColors)=>colors[kind]!=='' &&
+  (kind!=='empty' || !!colors.empty);
+const uniqueCategories=new Set<Kind>(['unique','sheet','external','constant']);
+
+// Never call a spill result a hardcoded input. Ask Excel which cells really
+// contain constants, formulas and validation instead of guessing from text.
+const formulaBit=1,constantBit=2,validationBit=4;
+async function cellMask(tile:Excel.Range,block:Block,sync:()=>Promise<void>,uniqueOnly:boolean) {
+  const groups:[Excel.RangeAreas,number][]=[[tile.getSpecialCellsOrNullObject('Formulas'),formulaBit]];
+  if (!uniqueOnly) groups.push([tile.getSpecialCellsOrNullObject('Constants'),constantBit],
+    [tile.getSpecialCellsOrNullObject('DataValidations'),validationBit]);
+  await sync();
+  const present=groups.filter(([areas])=>!areas.isNullObject);
+  for (const [areas] of present) areas.areas.load(areaProperties);
+  if (present.length) await sync();
+  const {rowIndex:start,columnIndex:origin,rowCount:height,columnCount:width}=block;
+  const mask=Array.from({length:height},()=>new Uint8Array(width));
+  for (const [areas,flag] of present) for (const area of areas.areas.items) {
+    const first=Math.max(0,area.columnIndex-origin);
+    const end=Math.min(width,area.columnIndex+area.columnCount-origin);
+    const lastRow=Math.min(height,area.rowIndex+area.rowCount-start);
+    for (let r=Math.max(0,area.rowIndex-start);r<lastRow;r++)
+      for (let c=first;c<end;c++) mask[r][c]|=flag;
+  }
+  return mask;
+}
+
+// Compress matching adjacent runs into rectangles before constructing
+// conditional formats. A solid block should not generate one rule per row.
+interface Run {left:number;right:number;top:number;bottom:number}
+function runAddress(run:Run) {
+  const first=column(run.left)+run.top;
+  return run.left===run.right && run.top===run.bottom ? first :
+    first+':'+column(run.right)+run.bottom;
+}
+
+function ink(fill:string) {
+  const [r,g,b]=[1,3,5].map(i=>{
+    const v=parseInt(fill.slice(i,i+2),16)/255;
+    return v<=.04045 ? v/12.92 : ((v+.055)/1.055)**2.4;
+  });
+  return .2126*r+.7152*g+.0722*b>.179 ? '#000000':'#FFFFFF';
+}
+
+export async function toggleMap(colors:MapColors={},options:MapOptions={}):Promise<string> {
+  const {cancelled=()=>false,analyze=true,uniqueOnly=false}=options;
+  return Excel.run(async ctx=>{
+    const check=()=>{if (cancelled()) throw Error('Formula Map cancelled.');};
+    const sync=async()=>{await ctx.sync();check();};
+    check();
+    const sheet=ctx.workbook.worksheets.getActiveWorksheet();
     sheet.load('name');
-    if (await removeMap(sheet, ctx)) return 'Map removed from ' + sheet.name + '.';
-    const used = sheet.getUsedRangeOrNullObject(true);
+    if (await removeMap(sheet,ctx)) return 'Map removed from '+sheet.name+'.';
+    check();
+    const used=sheet.getUsedRangeOrNullObject(true);
     used.load('rowIndex,columnIndex,rowCount,columnCount');
-    await ctx.sync();
-    if (used.isNullObject) return sheet.name + ' is empty.';
-    const width = used.columnCount;
-    const stride = Math.max(1, Math.floor(12000 / width));
-    let above: string[] = [];
-    let colored = 0;
+    await sync();
+    if (used.isNullObject) return sheet.name+' is empty.';
+    if (!uniqueOnly && included('empty',colors) && used.rowCount*used.columnCount>maxMapCells)
+      throw Error('This sheet is too large to map empty cells. Turn off Empty cell and try again.');
+    const blocks=await mapBlocks(used,sync);
+    let colored=0,started=false;
     try {
-      for (let offset = 0; offset < used.rowCount; offset += stride) {
-        const start = used.rowIndex + offset;
-        const height = Math.min(stride, used.rowCount - offset);
-        const tile = sheet.getRangeByIndexes(start, used.columnIndex, height, width);
+      for (const block of blocks) for (const {top,left,rows,cols} of tiles(block)) {
+        const y=Number(top>used.rowIndex),x=Number(left>used.columnIndex);
+        const start=top-y,origin=left-x,height=rows+y,width=cols+x;
+        const tile=sheet.getRangeByIndexes(start,origin,height,width);
         tile.load('formulasR1C1,valueTypes');
-        const formulas = tile.getSpecialCellsOrNullObject('Formulas');
-        await ctx.sync();
-        const mask = Array.from({length: height}, () => new Uint8Array(width));
-        if (!formulas.isNullObject) {
-          formulas.areas.load('items/rowIndex,items/columnIndex,items/rowCount,items/columnCount');
-          await ctx.sync();
-          for (const area of formulas.areas.items) {
-            const first = Math.max(0, area.columnIndex - used.columnIndex);
-            const end = Math.min(width, area.columnIndex + area.columnCount - used.columnIndex);
-            for (let r = Math.max(0, area.rowIndex - start); r < Math.min(height, area.rowIndex + area.rowCount - start); r++)
-              mask[r].fill(1, first, end);
+        const mask=await cellMask(tile,{rowIndex:start,columnIndex:origin,rowCount:height,columnCount:width},sync,uniqueOnly);
+        const groups=new Map<Kind,Run[]>();
+        const values=tile.formulasR1C1,types=tile.valueTypes;
+        let above:string[]=[],prior=new Map<string,Run>();
+        for (let r=0;r<height;r++) {
+          const row=values[r].map((v,c)=>mask[r][c]&formulaBit?String(v):'');
+          if (r<y) { above=row;continue; }
+          const kinds=row.map((v,c):Kind|undefined=>{
+            if (v) return mapKind(v,row[c-1],above[c],types[r][c],analyze);
+            if (uniqueOnly) return;
+            if (mask[r][c]&validationBit) return 'validation';
+            if (mask[r][c]&constantBit) return mapKind('', '', '',types[r][c]);
+            return types[r][c]==='Empty'?'empty':undefined;
+          });
+          const current=new Map<string,Run>();
+          for (let c=x;c<width;) {
+            const kind=kinds[c];
+            const begin=c++;
+            while (c<width && kinds[c]===kind) c++;
+            if (!kind || !included(kind,colors) || (uniqueOnly && !uniqueCategories.has(kind))) continue;
+            const key=kind+':'+begin+':'+c;
+            const num=start+r+1;
+            let run=prior.get(key);
+            if (run) run.bottom=num;
+            else {
+              run={left:origin+begin,right:origin+c-1,top:num,bottom:num};
+              if (!groups.has(kind)) groups.set(kind,[]);
+              groups.get(kind)!.push(run);
+            }
+            current.set(key,run);
+            colored+=c-begin;
+          }
+          above=row;
+          prior=current;
+        }
+        for (const [kind,runs] of groups) {
+          const fill=colors[kind] || palette[kind][1];
+          for (let i=0;i<runs.length;i+=128) {
+            started=true;
+            const rule=sheet.getRanges(runs.slice(i,i+128).map(runAddress).join(',')).conditionalFormats.add('Custom');
+            rule.custom.rule.formula=marker;
+            rule.stopIfTrue=false;
+            rule.custom.format.fill.color=fill;
+            rule.custom.format.font.color=ink(fill);
+            rule.priority=0;
           }
         }
-        const groups = new Map<Kind, string[]>();
-        for (let r = 0; r < height; r++) {
-          const row = tile.formulasR1C1[r].map((v, c) => mask[r][c] ? String(v) : '');
-          const kinds = row.map((v, c) => mapKind(v, row[c-1], above[c], tile.valueTypes[r][c]));
-          for (let c = 0; c < width;) {
-            const kind = kinds[c];
-            const begin = c++;
-            while (c < width && kinds[c] === kind) c++;
-            if (!kind || colors[kind] === '') continue;
-            const num = String(start + r + 1);
-            const from = column(used.columnIndex + begin) + num;
-            const to = column(used.columnIndex + c - 1) + num;
-            if (!groups.has(kind)) groups.set(kind, []);
-            groups.get(kind)!.push(from === to ? from : from + ':' + to);
-            colored += c - begin;
-          }
-          above = row;
-        }
-        for (const [kind, runs] of groups) {
-          // Bound each multi-area address below Excel's address-length limit.
-          for (let i = 0; i < runs.length; i += 128) {
-            const rule = sheet.getRanges(runs.slice(i,i+128).join(',')).conditionalFormats.add('Custom');
-            rule.custom.rule.formula = marker;
-            rule.stopIfTrue = false;
-            rule.custom.format.fill.color = colors[kind] || palette[kind][1];
-          }
-        }
-        await ctx.sync();
+        if (groups.size) await sync();
       }
     } catch (error) {
-      await removeMap(sheet, ctx);
+      if (started) await removeMap(sheet,ctx);
       throw error;
     }
     if (!colored) return 'No cells match the enabled map colors.';
-    return 'Mapped ' + colored.toLocaleString() + ' cells on ' + sheet.name + '.';
+    return 'Mapped '+colored.toLocaleString()+' cells on '+sheet.name+'.';
   });
 }

@@ -958,6 +958,25 @@ try {
   await page.waitForTimeout(200);
   assert.equal(await page.evaluate(()=>window.visible),false);
   await page.evaluate(()=>window.focus());
+  await page.locator('#legend summary').click();
+  const options=()=>page.locator('#colors>div:visible label').allTextContents();
+  assert.equal((await options()).length,11);
+  assert.equal(await page.locator('#map-empty-on').isChecked(),false);
+  await page.locator('#map-unique').check();
+  assert.deepEqual(await options(),['Unique formula','Other worksheet','Other workbook','Formula with only constants']);
+  await page.locator('#map-analyze').uncheck();
+  assert.deepEqual(await options(),['Unique formula']);
+  await page.locator('#map-unique-on').uncheck();
+  assert.ok(await page.locator('#colors input[type=color]:visible').isDisabled());
+  assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('formulaTrace.mapOptions'))),
+    {analyze:false,uniqueOnly:true});
+  await page.locator('#reset-map').click();
+  assert.equal((await options()).length,11);
+  assert.ok(await page.locator('#map-unique-on').isChecked());
+  assert.equal(await page.locator('#map-empty-on').isChecked(),false);
+  assert.equal(await page.locator('#legend').evaluate(el=>el.scrollWidth>el.clientWidth+1),false);
+  await page.locator('#legend summary').click();
+  console.log('Map color legend, unique-only mode, analysis options, no-fill and defaults passed.');
   // Map is a workbook edit. A key delivered through both routes must run
   // exactly once, even on the first keypress in a freshly opened pane.
   await page.evaluate(()=>commands.TraceInputs());

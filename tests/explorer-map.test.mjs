@@ -374,7 +374,7 @@ test('two toggles remove only our rules and skip disabled colors', async()=>{
       valueTypes:[['Double','Double','Double','Double'],['Double','Double','Empty','Double']],
       getSpecialCellsOrNullObject(){return {areas:{load(){},items:[{rowIndex:2,columnIndex:1,rowCount:2,columnCount:2},{rowIndex:2,columnIndex:4,rowCount:2,columnCount:1}]}};}
     };},
-    getRanges(addr){return {conditionalFormats:{add(){const f={type:'Custom',custom:{rule:{load(){}},format:{fill:{}}},delete(){all.splice(all.indexOf(f),1);}};all.push(f);applied.push([addr,f]);return f;}}};}
+    getRanges(addr){return {conditionalFormats:{add(){const f={type:'Custom',custom:{rule:{load(){}},format:{fill:{},font:{}}},delete(){all.splice(all.indexOf(f),1);}};all.push(f);applied.push([addr,f]);return f;}}};}
   };
   globalThis.Excel={run:fn=>fn({workbook:{worksheets:{getActiveWorksheet:()=>mockSheet}},sync:async()=>{}})};
   assert.match(await toggleMap({number:''}),/Mapped 6 cells/);

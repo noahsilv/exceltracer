@@ -50,6 +50,20 @@ function mockExcel() {
   return {cell, inputs, dependents, sheets, active:() => active, selected:()=>selection};
 }
 
+test('closing mid-inspection stops disjoint probes and never moves the grid to a stale target',async()=>{
+  const mock=mockExcel();
+  let requests=0;
+  const addresses=Array.from({length:120},(_,i)=>'C'+(i+1));
+  for (const address of addresses) {
+    const cell=mock.cell('Summary',address,10);
+    const get=cell.getDirectPrecedents;
+    cell.getDirectPrecedents=()=>{requests++;return get();};
+  }
+  await assert.rejects(inspect('inputs',{sheetId:'Summary',address:addresses.join(',')},true,()=>requests>=3),/cancel/i);
+  assert.equal(requests,3);
+  assert.equal(mock.active().address,"'Summary'!B2");
+});
+
 test('disclosure checks count actual links without selecting cells or fetching their descendants',async()=>{
   const mock=mockExcel();
   const active=mock.active();

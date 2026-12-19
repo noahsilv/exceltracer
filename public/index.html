@@ -44,7 +44,16 @@
   </div>
   <p>Close before saving. When AutoSave is off, temporary formatting rules and opened groups can mark a file as changed. A save or crash can leave a rule behind.</p>
 </details>
-<details id="legend"><summary>Map colors</summary><p>Choose colors for the next map. Clear a category to keep its original fill.</p><div id="colors"></div></details>
+<details id="legend">
+  <summary>Map colors</summary>
+  <p>Press <b>Ctrl+Shift+M</b> to map the active sheet or remove its map. These colors save with the workbook, including with AutoSave.</p>
+  <p>Across matches the formula on the left. Down matches the one above. A unique formula matches neither. Check first rows and columns before treating a difference as an error.</p>
+  <label><input id="map-unique" type="checkbox"> Show only unique formulas</label>
+  <label><input id="map-analyze" type="checkbox" checked> Analyze unique formulas</label>
+  <p>Uncheck a category for no fill. Changes apply to the next map.</p>
+  <div id="colors"></div>
+  <button type="button" id="reset-map">Restore defaults</button>
+</details>
 <details id="keys">
   <summary>Keyboard shortcuts</summary>
   <form id="bindings" hidden></form>

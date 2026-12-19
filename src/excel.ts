@@ -84,22 +84,27 @@ export async function hasTraceChildren(mode:Mode,ref:CellRef,components:boolean)
   }
 }
 
-export async function inspect(mode: Mode, target?: CellRef, selectTarget = true): Promise<Trace> {
+export async function inspect(mode: Mode, target?: CellRef, selectTarget = true, cancelled = () => false): Promise<Trace> {
   return Excel.run(async context => {
+    // A large disjoint selection requires a separate query per area. Escape
+    // must be able to cut the sequence short even when Excel returns no links.
+    const check=()=>{if (cancelled()) throw Error('Trace cancelled.');};
+    const sync=async()=>{await context.sync();check();};
+    check();
     const workbook = context.workbook;
     const selection = target
       ? workbook.worksheets.getItem(target.sheetId).getRanges(target.address)
       : workbook.getSelectedRanges();
     selection.worksheet.load('id,name');
     selection.areas.load('items/address,items/rowCount,items/columnCount');
-    await context.sync();
+    await sync();
 
     const sources = selection.areas.items;
     const first = sources[0];
     const single = sources.length === 1 && first.rowCount === 1 && first.columnCount === 1;
     if (single) {
       first.load('text,formulas,hasSpill');
-      await context.sync();
+      await sync();
     }
     const expression = single ? first.formulas[0][0] : undefined;
     const trace: Trace = {
@@ -113,17 +118,19 @@ export async function inspect(mode: Mode, target?: CellRef, selectTarget = true)
     const unique = new Map<string,Excel.Range>();
     if (single && first.hasSpill) trace.spill=true;
     for (const source of sources) {
+      check();
       // Excel signals an empty result with ItemNotFound at sync. Isolate each query so
       // an unrelated selected cell cannot discard the other cells' dependencies.
       try {
         const links = mode === 'inputs' ? source.getDirectPrecedents() : source.getDirectDependents();
         links.ranges.load('items/address,items/rowCount,items/columnCount,items/worksheet/id,items/worksheet/name');
-        await context.sync();
+        await sync();
         for (const area of links.ranges.items) unique.set(area.address, area);
       } catch (error) {
         if (!isMissingRelationship(error)) throw error;
       }
     }
+    check();
     const areas = [...unique.values()];
     trace.total = areas.length;
     // Keep large blocks intact. Fetch display text only for the first cell of each visible area.
@@ -133,7 +140,7 @@ export async function inspect(mode: Mode, target?: CellRef, selectTarget = true)
       firstCell.load('address,text');
       return firstCell;
     });
-    if (previews.length) await context.sync();
+    if (previews.length) await sync();
     trace.related = areas.map((area, index) => {
       const preview = previews[index];
       const isBlock = area.rowCount > 1 || area.columnCount > 1;
@@ -151,7 +158,7 @@ export async function inspect(mode: Mode, target?: CellRef, selectTarget = true)
       selection.worksheet.activate();
       if (sources.length > 1 && canSelectAreas()) selection.select();
       else first.select();
-      await context.sync();
+      await sync();
     }
     return trace;
   });

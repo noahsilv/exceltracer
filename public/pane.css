@@ -26,7 +26,12 @@ tr[aria-expanded] .twisty:hover{background:rgba(110,150,180,.22);border-radius:3
 #scroll{overscroll-behavior:contain}
 code:focus-visible {outline:2px solid #2463a1;outline-offset:-2px}
 mark{background:#fff2ac;color:#142432} p{margin:0;color:#405366} details{font-size:12px} details p{padding:6px 0} #colors{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:4px;margin:6px 0}
-#colors{grid-template-columns:1fr} #colors label{display:flex;gap:6px;align-items:center} input[type=color]{width:30px;height:22px;padding:0;border:1px solid #a2adba}
+#colors{grid-template-columns:minmax(0,1fr)}
+#colors>div:not([hidden]), #legend>label{display:flex;gap:7px;align-items:center;min-height:24px}
+#colors label{flex:1;overflow-wrap:anywhere}
+#legend input[type=checkbox]{margin:0;accent-color:var(--accent,#2463a1)}
+#legend input[type=color]:disabled{opacity:.45}
+#reset-map{margin:4px 0 8px} input[type=color]{width:30px;height:22px;padding:0;border:1px solid #a2adba}
 
 main{grid-template-columns:minmax(0,1fr)} #bindings label{display:flex;justify-content:space-between;align-items:center;gap:6px;margin:4px 0} #bindings input{max-width:11em}
 

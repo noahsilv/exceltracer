@@ -5,11 +5,12 @@ import { Navigator } from './navigation.js';
 import { ExcelColors, localMac } from './tint.js';
 import { checkGrid } from './grid-check.js';
 import { TraceVisibility } from './preview.js';
-import { toggleMap, palette, readColors, type Kind } from './map.js';
+import { toggleMap, palette, included, readColors, type Kind } from './map.js';
 import { TraceOutline, type TreeRow, type VisibleRow, type Branch } from './rows.js';
 
 interface View {outline:TraceOutline; selected:TreeRow}
-const nav = new Navigator<View>(inspect);
+const cancelled=()=>closing;
+const nav = new Navigator<View>((mode,ref,select)=>inspect(mode,ref,select,cancelled));
 const visibility=new TraceVisibility();
 const byId = (id:string) => document.getElementById(id)!;
 const button = (id:string) => byId(id) as HTMLButtonElement;
@@ -855,7 +856,7 @@ async function toggle(row:TreeRow) {
     // Inspect only this branch. Selecting another cell here would steal
     // focus from the row and make Up skip the branch we have just opened.
     byId('status').textContent='Loading '+(nav.mode==='inputs'?'precedents':'dependents')+'…';
-    const trace=await inspect(nav.mode,row.ref,false);
+    const trace=await inspect(nav.mode,row.ref,false,cancelled);
     outline.attach(trace,row);
   } else outline.expand(row);
   await render(true,!entry.expanded);
@@ -1082,13 +1083,73 @@ function lostFocus() {
       byId('status').textContent=key ? key+' closes' : 'Grid active';
   },65);
 }
+const analyze=()=>byId('map-analyze') as HTMLInputElement;
+const uniqueOnly=()=>byId('map-unique') as HTMLInputElement;
+function setupMap() {
+  const preferences='formulaTrace.mapOptions';
+  try {
+    const options=JSON.parse(localStorage.getItem(preferences) || '{}');
+    analyze().checked=options?.analyze!==false;
+    uniqueOnly().checked=options?.uniqueOnly===true;
+  } catch { /* Keep the defaults. */ }
+  const controls=new Map<Kind,{enabled:HTMLInputElement;color:HTMLInputElement;entry:HTMLElement}>();
+  const refresh=()=>{
+    for (const [kind,{enabled,color,entry}] of controls) {
+      const detail=kind==='sheet' || kind==='external' || kind==='constant';
+      entry.hidden=(detail && !analyze().checked) || (uniqueOnly().checked && !detail && kind!=='unique');
+      color.disabled=!enabled.checked;
+    }
+  };
+  const save=()=>{
+    refresh();
+    try {
+      localStorage.setItem('formulaTrace.mapColors',JSON.stringify(colors));
+      localStorage.setItem(preferences,JSON.stringify({analyze:analyze().checked,uniqueOnly:uniqueOnly().checked}));
+    } catch { byId('status').textContent='Map settings will be used for this session.'; }
+  };
+  for (const kind of Object.keys(palette) as Kind[]) {
+    const [label,defaultColor]=palette[kind];
+    const enabled=document.createElement('input');
+    enabled.type='checkbox';
+    enabled.checked=included(kind,colors);
+    enabled.id='map-'+kind+'-on';
+    const name=document.createElement('label');
+    name.htmlFor=enabled.id;
+    name.textContent=label;
+    const color=document.createElement('input');
+    color.type='color';
+    color.value=colors[kind] || defaultColor;
+    color.setAttribute('aria-label',label+' color');
+    color.onchange=enabled.onchange=()=>{
+      colors[kind]=enabled.checked ? color.value : '';
+      save();
+    };
+    const entry=document.createElement('div');
+    entry.append(enabled,color,name);
+    byId('colors').append(entry);
+    controls.set(kind,{enabled,color,entry});
+  }
+  analyze().onchange=uniqueOnly().onchange=save;
+  button('reset-map').onclick=()=>{
+    analyze().checked=true;
+    uniqueOnly().checked=false;
+    for (const [kind,{enabled,color}] of controls) {
+      delete colors[kind];
+      color.value=palette[kind][1];
+      enabled.checked=included(kind,colors);
+    }
+    save();
+  };
+  refresh();
+}
+
 async function mapSheet() {
   await tint.clear();
   tint.enabled=false;
   tintSelection();
   byId('status').textContent='Checking formula map…';
-  try { byId('status').textContent=await toggleMap(colors); }
-  catch (error) { if (!floating()) await Office.addin.showAsTaskpane(); throw error; }
+  try { byId('status').textContent=await toggleMap(colors,{cancelled,analyze:analyze().checked,uniqueOnly:uniqueOnly().checked}); }
+  catch (error) { if (!closing && !floating()) await Office.addin.showAsTaskpane(); throw error; }
 }
 function move(key:string) {
   const i=flat.findIndex(x=>x.row===selected);
@@ -1280,19 +1341,7 @@ Office.onReady(async info=>{
     await preview(match?.row || tree);
   });
   button('map').onclick=()=>void queue(mapSheet);
-  for (const kind of Object.keys(palette) as Kind[]) {
-    const [label,defaultColor]=palette[kind];
-    const enabled=document.createElement('input');enabled.type='checkbox';enabled.checked=colors[kind]!=='';
-    enabled.setAttribute('aria-label','Map '+label);
-    const color=document.createElement('input');color.type='color';color.value=colors[kind] || defaultColor;
-    color.setAttribute('aria-label',label+' color');
-    const save=()=>{ colors[kind]=enabled.checked ? color.value : '';
-      try { localStorage.setItem('formulaTrace.mapColors',JSON.stringify(colors)); }
-      catch { byId('status').textContent='Colors will be used for this session.'; }
-    };
-    color.onchange=save;enabled.onchange=save;
-    const entry=document.createElement('label');entry.append(enabled,color,label);byId('colors').append(entry);
-  }
+  setupMap();
   if (Office.context.requirements.isSetSupported('KeyboardShortcuts','1.1')) {
     const form=byId('bindings') as HTMLFormElement;
     const details=byId('keys') as HTMLDetailsElement;
