@@ -164,6 +164,9 @@ async function showSidebar(failed=false) {
     await Office.addin.showAsTaskpane();
     sidebarHidden=false;
     paneShown=true;
+    // Docking removes part of Excel's grid. Scroll only the same selected
+    // range into the smaller view, before requesting new overlay geometry.
+    if (previewed && !manualGridSelection && !closing) await revealOpening(previewed);
     await resumeViewColors();
     if (failed) byId('status').textContent='Excel couldn’t open a floating window. You can keep tracing in the right pane.';
   } finally { movingView=false; }

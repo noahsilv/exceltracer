@@ -17,7 +17,7 @@ final class MenuBarIcon: NSObject {
     }
 
     private static let key = "menuBarIconMode"
-    private static let excel = "com.microsoft.Excel"
+    private nonisolated static let excel = "com.microsoft.Excel"
     private let defaults: UserDefaults
     private let events: NotificationCenter
     private let excelRunning: () -> Bool

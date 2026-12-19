@@ -175,6 +175,69 @@ test('Mac fractional zoom uses row and column indices, leaving visible and froze
   assert.equal(book.selection,'A1');
 });
 
+test('docking reveals a spill or a block that fits, without touching a later manual selection',async t=>{
+  const {sheet,window,book}=host(t);
+  const old=globalThis.Office;
+  t.after(()=>{globalThis.Office=old;});
+  globalThis.Office={context:{requirements:{isSetSupported:()=>true}}};
+  const range=sheet.getRange.bind(sheet);
+  const moves=[];
+  sheet.getRange=k=>Object.assign(range(k),{getCell:()=>range(k.split(':')[0]),
+    select(){moves.push('unexpected reselection');}});
+  window.scrollIntoView=(...args)=>moves.push(args);
+  Object.assign(window.visibleRange,{left:0,top:0,width:100,height:50});
+  const spill={...ref('C4'),previewAddress:'B2:C4'};
+  book.selection=spill.previewAddress;
+  await revealOpening(spill);
+  await revealOpening(ref('B2:C4'));
+  // When the entire block cannot fit, use the first selected cell.
+  book.selection='F8:J18';
+  await revealOpening(ref('F8:J18'));
+  book.selection='A1';
+  await revealOpening(spill);
+  assert.deepEqual(moves,[[40,16,80,48],[40,16,80,48],[200,112,40,16]]);
+  assert.equal(book.selection,'A1');
+});
+
+const dockProfiles=process.env.FT_STRESS==='1'?8:2;
+test(`Mac docking across ${dockProfiles*19*44*4} frozen, clipped and resized grid cases`,async t=>{
+  const {sheet,window,book,writes}=host(t);
+  const old=globalThis.Office;
+  t.after(()=>{globalThis.Office=old;});
+  globalThis.Office={PlatformType:{Mac:'Mac'},context:{platform:'Mac',requirements:{isSetSupported:()=>true}}};
+  const range=sheet.getRange.bind(sheet);
+  sheet.getRange=k=>Object.assign(range(k),{getCell:()=>range(k.split(':')[0])});
+  const name=(x,y)=>String.fromCharCode(65+x)+(y+1);
+  const moves=[];
+  for (const property of ['scrollColumn','scrollRow']) {
+    Object.defineProperty(window,property,{set:n=>moves.push([property,n])});
+  }
+  for (let i=0;i<dockProfiles;i++) {
+    const left=i+1,top=i*3,cols=10-i,rows=22-i;
+    Object.assign(window,{splitColumn:Math.min(left,i%4),splitRow:Math.min(top,i%5)});
+    Object.assign(window.visibleRange,{left:left*40,top:top*16,width:cols*40+11,height:rows*16+6});
+    for (let x=0;x<19;x++) for (let y=0;y<44;y++) {
+      for (const [w,h] of [[1,1],[2,3],[4,4],[7,26]]) {
+        const a=name(x,y),b=name(x+w-1,y+h-1);
+        const block=a===b?a:a+':'+b;
+        const stale=(x+y+i)%17===0;
+        book.selection=stale?'Z99':block;
+        moves.length=0;
+        await revealOpening({sheetId:'Details',address:b,previewAddress:block});
+        const fit=w<=cols && h<=rows;
+        const expected=[];
+        if (!stale && x>=window.splitColumn && (x<left || x+(fit?w:1)>left+cols))
+          expected.push(['scrollColumn',x+1]);
+        if (!stale && y>=window.splitRow && (y<top || y+(fit?h:1)>top+rows))
+          expected.push(['scrollRow',y+1]);
+        assert.deepEqual(moves,expected,'viewport '+i+' '+block);
+        assert.equal(book.selection,stale?'Z99':block);
+      }
+    }
+  }
+  assert.deepEqual(writes,[]);
+});
+
 test('scroll a partly visible spill or block into view without extending the active selection',async t=>{
   const {sheet,window}=host(t);
   const office=globalThis.Office;

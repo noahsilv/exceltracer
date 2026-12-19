@@ -209,8 +209,12 @@ function scrollToFrame(win:Excel.Window,view:Excel.Range|undefined,frame:Excel.R
   return (across && !xFrozen) || (down && !yFrozen);
 }
 
-// A docked pane can cover the opening cell. Scroll the actual Excel grid
-// once, without reselecting the cell or moving focus from the explorer.
+function fitsView(block:Excel.Range,view:Excel.Range) {
+  return block.width>0 && block.height>0 && block.width<=view.width && block.height<=view.height;
+}
+
+// A docked pane can cover a cell on launch or after switching views.
+// Scroll without reselecting or moving keyboard focus from the explorer.
 export async function revealOpening(ref:CellRef) {
   if (!Office.context.requirements.isSetSupported('ExcelApiDesktop','1.1')) return;
   try {
@@ -219,13 +223,18 @@ export async function revealOpening(ref:CellRef) {
       const view=win.visibleRange, selection=ctx.workbook.getSelectedRanges();
       selection.worksheet.load('id');
       selection.areas.load('items/address');
-      const start=selection.worksheet.getRange(ref.address.split(',')[0]).getCell(0,0);
+      const leading=(ref.previewAddress || ref.address).split(',')[0];
+      const range=selection.worksheet.getRange(leading);
+      const start=range.getCell(0,0);
+      const block=leading.includes(':') ? range : undefined;
+      block?.load(geometry);
       start.load(geometry);
       view.load(geometry);
       if (desktopMac()) win.load('freezePanes,splitColumn,splitRow');
       await ctx.sync();
       if (!sameSelection(selection,ref) || !start.width || !start.height) return;
-      if (scrollToFrame(win,view,start)) await ctx.sync();
+      const frame=block && fitsView(block,view) ? block : start;
+      if (scrollToFrame(win,view,frame)) await ctx.sync();
     });
   } catch { /* No scroll API in this window. The native selection remains. */ }
 }
@@ -260,8 +269,7 @@ export async function selectReference(ref: CellRef, firstOnly=false) {
           await ctx.sync();
           const bounds=block ? leadingRange : firstOnly || !first.hasSpill ? first :
             (await spillBounds(ctx,[first],geometry))[0];
-          if (bounds.width>0 && bounds.height>0 && bounds.width<=visible.width && bounds.height<=visible.height)
-            frame=bounds;
+          if (fitsView(bounds,visible)) frame=bounds;
         }
         if (scrollToFrame(window,visible,frame)) await ctx.sync();
       } catch {

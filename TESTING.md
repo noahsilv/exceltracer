@@ -4,6 +4,28 @@ The synthetic workbook was tested in Microsoft Excel for Mac 16.115.3. After cho
 
 ## Evidence and release checks
 
+### 1.0.1 docked reference checks
+
+Excel for Mac 16.118 reproduced a clipping problem in 1.0.0 on a disposable worksheet with the first two columns and first three rows frozen at 75% zoom. Moving the open trace from **Floating window** to **Right pane** could leave Summary!R35 selected beyond the new right edge. The local renderer correctly skipped the invisible cell. Pressing **Home** in the trace brought the source back.
+
+The new check uses the smaller worksheet viewport before redrawing. It verifies the worksheet and selected area, leaves frozen axes alone and scrolls only as needed. It requests the whole leading block or spill if it fits. For a larger range it uses the first cell. The check must never reselect a cell, undo a later grid click or write worksheet formatting.
+
+- The two focused tests reproduced the missing scroll and clipped spill on the previous code. The corrected version passed them in the Excel adapter and in the Mac panel simulation. The latter uses a selected reference on a different worksheet and checks the scroll before local colors are redrawn.
+- All 126 automated checks passed. The extended run added 26,752 simulated viewport cases to the existing stress workload below. The Swift 6 build passed type checking. The default compiler also stopped warning about reading the Excel bundle identifier from a default argument. The file-based login Keychain compatibility calls still produce deprecation warnings.
+
+- With `FT_BROWSER_STRESS=1`, the signed payload passed 24 changes to the right pane and back per engine in WebKit and Chromium. The simulated worksheet alternated wide and narrow viewports, checked that only covered cells triggered a scroll and verified the same selection without worksheet writes.
+- Apple issued a notarization ticket. After stapling, Gatekeeper accepted the installer and the extracted app. The app contents matched the payload before stapling. In 20 isolated restarts the helper served all 2,200 requests, held 15 descriptors at each check and retained an additional 0.24 MiB of heap after collection. A separate two-second idle sample used 0.07% of one core and kept resident memory at 101.7 MiB.
+
+To repeat the desktop check, run `python3 -B tests/make-preview-fixture.py --overlap` and open the generated copy in Finder. Size the Excel window so R35 is visible near the right edge in the floating view and would be covered by the sidebar. Trace R35, choose **Right pane** from the window toolbar and verify that R35 remains visible without pressing **Home**. Repeat with **Prefer local colors on this Mac even with AutoSave off** enabled on a fresh copy. After Escape, save only the test copy and run `python3 -B tests/check-preview-fixture.py "PATH"`. Restore any preferences changed for the test.
+
+#### Additional desktop coverage on 1.0.0
+
+On the frozen worksheet, **H** combined 10 same-sheet references into eight areas after overlapping spill references were merged. A second **H** returned to R35. The preview followed a partially shaded block, the anchor and a member of a six-cell spill, a 160-cell spill, a four-cell legacy array, a 320-cell range, a collapsed row and column group and a hidden worksheet. Moving away restored the temporary visibility changes. In local color mode with AutoSave off, Excel still reported the original pink fill and five unfilled cells during the six-cell preview.
+
+Applying Formula Map to that worksheet colored 372 cells and skipped all 164 spill results. After clearing the map, ending the trace and saving, the workbook checker found no preview or map rules. The 512 additional cells, including 262 with pre-existing fills, retained their styling. All nine original conditional rules, including icons, data bars and a scale, remained in their original scopes and order. **Control+Option+B** closed the trace and returned from P29 to R35 after a manual click and a worksheet arrow.
+
+These desktop color checks used a local file. A web-to-desktop edit arriving in an already open AutoSave workbook during a local preview remains unverified. The earlier saved-file check is separate.
+
 ### 1.0.0 review and stress tests
 
 This review followed the trace from the manifest and ribbon through Office.js, address and expression parsing, expansion, the pane and dialog, the native Mac window, local HTTPS and packaging. It also covered the generated portable build, fixture generation, tests and documentation. Third-party dependencies were checked against npm advisories. They did not receive individual source audits.

@@ -448,15 +448,44 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
       assert.deepEqual(localFrames.at(-1).areas,[[4,2,4,2,0]]);
       assert.deepEqual(await pane.evaluate(()=>[active,formatAccesses,colorRules.length]),['Cash Flow!B4',0,0]);
     };
-    relay.input({token,value:'{"action":"sidebar"}'});
-    await pane.waitForFunction(()=>window.visible);
-    await checkMove(beforeDock);
-    const beforeUndock=localFrames.at(-1).token;
-    await pane.locator('#pop-out').click();
-    await checkMove(beforeUndock);
-    await pending;
-    await active('Cash Flow!B4');
-    await child.waitForFunction(()=>document.querySelector('#tint').textContent==='Clear colors');
+    // In desktop Excel at 75% zoom, docking can cover a right-edge
+    // reference. Simulate B4 visible in the window, then hidden behind
+    // the pane. Only the scroll column may change before repainting.
+    await pane.evaluate(()=>{
+      window.dockScrolls=[];
+      window.lastSelection={};
+      const run=Excel.run;
+      window.restoreDockHost=()=>{Excel.run=run;};
+      Excel.run=fn=>run(ctx=>{
+        const win=ctx.workbook.application.activeWindow;
+        win.splitColumn=1;
+        win.splitRow=1;
+        if (window.visible) win.visibleRange.width=window.dockWidth;
+        for (const prop of ['scrollColumn','scrollRow'])
+          Object.defineProperty(win,prop,{set:n=>window.dockScrolls.push([prop,n])});
+        return fn(ctx);
+      });
+    });
+    const cycles=process.env.FT_BROWSER_STRESS==='1'?24:1;
+    let currentFrame=beforeDock;
+    for (let i=0;i<cycles;i++) {
+      const covered=i%2===0;
+      await pane.evaluate(small=>{window.dockScrolls=[];window.dockWidth=small?50:800;},covered);
+      relay.input({token,value:'{"action":"sidebar"}'});
+      await pane.waitForFunction(()=>window.visible);
+      await checkMove(currentFrame);
+      assert.deepEqual(await pane.evaluate(()=>[dockScrolls,lastSelection]),[covered?[['scrollColumn',2]]:[],{}],
+        'docking must reveal only the covered cell before redrawing, without reselecting or moving a frozen axis');
+      const beforeUndock=localFrames.at(-1).token;
+      await pane.locator('#pop-out').click();
+      await checkMove(beforeUndock);
+      await pending;
+      await active('Cash Flow!B4');
+      await child.waitForFunction(()=>document.querySelector('#tint').textContent==='Clear colors');
+      currentFrame=localFrames.at(-1).token;
+    }
+    await pane.evaluate(()=>window.restoreDockHost());
+    console.log(cycles+' dock and undock cycles preserved the selection and redrew the local preview.');
     await child.locator('#tint').click();
     await child.waitForFunction(()=>document.querySelector('#tint').textContent==='Color cells');
     const paused=localFrames.length;
