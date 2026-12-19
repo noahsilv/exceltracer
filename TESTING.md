@@ -54,7 +54,15 @@ With `TRACE_VISUAL_DIR` set to a scratch directory, `npm run test:browser` also 
 
 #### Repeated helper startup
 
-After building a Mac package, run `npm run test:pkg -- --browser --stress`. For a signed release with its ticket attached, add `--release`. The extra workload uses the extracted app’s own Node binary, a temporary home, a mock Keychain and an ephemeral loopback port. It cycles 20 times with four concurrent readers and compares all 2,200 responses with the original assets. The signed test process held 15 descriptors at each sample after shutdown. Heap use after garbage collection increased by 0.25 MiB. The check observed one initial mock approval, no lingering listener and no extra prompt across restarts. Actual user prompts still depend on macOS policy and signing continuity.
+After building a Mac package, run `npm run test:pkg -- --browser --stress`. For a signed release with its ticket attached, add `--release`. The extra workload uses the extracted app’s own Node binary, a temporary home, a mock Keychain and an ephemeral loopback port. It cycles 20 times with four concurrent readers and compares all 2,200 responses with the original assets. On the final stapled package the test process held 15 descriptors at each sample after shutdown. Heap use after garbage collection increased by 0.22 MiB. Over a separate two-second idle sample the helper used 0.08% of a core and resident memory stayed at 103.3 MiB. The check observed one initial mock approval, no lingering listener and no extra prompt across restarts. Actual user prompts still depend on macOS policy and signing continuity.
+
+#### Installed Mac build
+
+Apple accepted the signed 1.0.0 package and the ticket was attached. Gatekeeper accepted the completed package and its extracted application. The package installed over 0.3.8 for the current user without quitting Excel. The app reused the existing localhost key, **Check connection** passed and the Excel pane reported **Formula Trace 1.0.0**. A new installation can still need authorization.
+
+The first **Control+Q** on the installer's sample showed 150 and 100 in the floating window. Down, Right, Down and Up reached Cash Flow!B4, expanded B2 and B3 without arrows, selected B2 (200) and returned to B4. Escape in the trace restored Summary!B2. **Control+Shift+Q** showed both dependents (0.50x and Pass) without arrows. Immediate Escape in the floating window also closed the trace.
+
+After a click in the grid, the status changed to **Grid selection · Esc returns**. Down moved A5 to A6. App-directed Escape sent to Excel stayed on A6. Escape sent to the floating window restored B2. These automated events do not exercise the physical system hotkey. The previous physical-keyboard checks are recorded below. A fresh physical grid Escape check remains open. The **Return** control in the floating footer and **Control+Option+B** provide alternative routes.
 
 #### Formula Map in the isolated Office host
 
@@ -70,7 +78,10 @@ The category comparison follows [Arixcel’s public guide](https://www.arixcel.c
 2. Press **Control+Shift+M**. If Excel asks which command to use, select **FormulaMap (Formula Trace)**. With the default palette, expect 24 colored cells including gold E5, green F5, blue E6 and taupe F6. Check legibility over existing fills.
 3. With the map on, save and close this disposable copy. Run `python3 -B tests/map-fixture.py "PATH" mapped` to verify each address, its stored color and the original styles, conditional rule and validation.
 4. Reopen the same copy and press **Control+Shift+M** again. Save and close it and run `python3 -B tests/map-fixture.py "PATH" clear`. All added rules should be gone.
-5. Under **Map colors**, enable **Show only unique formulas** and disable **Analyze unique formulas**. The only colored cells should be D4, E5, D8 and E8. Clear the map and restore the previous settings.
+5. Under **Map colors**, enable **Show only unique formulas** and disable **Analyze unique formulas**. The only colored cells should be D4, E5, D8 and E8. Save a test copy for the `unique` check and clear the map.
+6. Enable **Analyze unique formulas**, disable **Show only unique formulas** and enable **Empty cell**. Apply the map again. The entire A1:F8 rectangle should be colored. Clear the map and return **Empty cell** to its original setting.
+
+The installed 1.0.0 release passed the 24-cell save, close, reopen and remove test in desktop Excel. Saved XML confirmed the copied directions, changed operator, readable font colors, validation and original format rule. The map's priority was higher than the existing rule on every overlapping cell. Excel can interleave unrelated ranges when it saves. A negative control promoting the old rule above the map on D4:F6 triggered the intended failure. The right pane's unique-only mode and the ribbon's optional blank-cell mode also passed saved-file checks for exactly 4 and 48 cells respectively. Run the same checker with `unique` or `blanks` for these two states.
 
 ### 0.3.8 release checks
 

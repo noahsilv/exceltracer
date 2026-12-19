@@ -1,7 +1,7 @@
 """Generate or inspect a private, synthetic desktop Formula Map test workbook.
 
 Run with no arguments to create a disposable copy. Pass the generated path
-and "mapped" or "clear" to verify a copy saved by Excel. This checks the
+and "mapped", "unique", "blanks" or "clear" to verify a copy saved by Excel. This checks the
 exact affected cells, stored formulas, existing styles and validation.
 """
 from pathlib import Path
@@ -80,7 +80,7 @@ def expand(spec):
                 yield chr(col)+str(r)
 
 
-def check(path, mapped):
+def check(path, mode):
     if not __debug__:
         raise RuntimeError('Run without Python optimization so verification stays active')
     assert not out.is_symlink() and path.parent.resolve()==out.resolve() and not path.is_symlink()
@@ -101,6 +101,8 @@ def check(path, mapped):
     assert len(valid)==1 and valid[0].get('sqref')=='B5' and valid[0].get('type')=='whole'
     assert [valid[0].findtext(NS+'formula'+n) for n in '12']==['1','99']
     mapped_cells={}
+    map_priority={}
+    existing_priority={}
     existing=[]
     priorities=set()
     for entry in xml.iter(NS+'conditionalFormatting'):
@@ -111,15 +113,31 @@ def check(path, mapped):
             priorities.add(priority)
             style=styles.find(NS+'dxfs')[int(rule.get('dxfId'))]
             color=style.find('.//'+NS+'bgColor').get('rgb')[-6:]
-            if 'FormulaTrace.Map.' in formula:
+            if formula.lstrip('=')=='"FormulaTrace.Map.030c881e"="FormulaTrace.Map.030c881e"':
+                assert style.find(NS+'font/'+NS+'color').get('rgb')[-6:]=='000000', 'Unexpected ink'
                 for cell in expand(entry.get('sqref')):
                     assert cell not in mapped_cells, cell
                     mapped_cells[cell]=color
+                    map_priority[cell]=priority
             else:
-                assert not mapped or priority==max(int(r.get('priority')) for r in xml.iter(NS+'cfRule')), 'Map obscured by an older rule'
+                for cell in expand(entry.get('sqref')):
+                    existing_priority[cell]=priority
                 existing.append((entry.get('sqref'),formula,color))
     assert existing==[('D4:F6','$B4=13','AC88DF')],existing
-    want={key:colors[kind] for key,kind in expected.items()} if mapped else {}
+    # Mac Excel can interleave the priorities of disjoint ranges on save.
+    # Lower numbers take precedence. Only rules on the same cell compete.
+    for cell in map_priority.keys() & existing_priority.keys():
+        assert map_priority[cell]<existing_priority[cell], ('Map obscured by an older rule',cell)
+    want={key:colors[kind] for key,kind in expected.items()}
+    if mode=='clear':
+        want={}
+    elif mode=='unique':
+        want={key:colors['unique'] for key in ('D4','E5','D8','E8')}
+    elif mode=='blanks':
+        for cell in expand('A1:F8'):
+            want.setdefault(cell,'E8EDF2')
+    else:
+        assert mode=='mapped'
     assert mapped_cells==want,(mapped_cells,want)
     print(f'{len(mapped_cells)} mapped cells. Original formulas, fills, fonts, validation and rule intact.')
 
@@ -127,9 +145,9 @@ def check(path, mapped):
 if __name__=='__main__':
     if not argv[1:]:
         target=create()
-        check(target,False)
+        check(target,'clear')
         print(target)
-    elif len(argv)==3 and argv[2] in ('mapped','clear'):
-        check(Path(argv[1]),argv[2]=='mapped')
+    elif len(argv)==3 and argv[2] in ('mapped','unique','blanks','clear'):
+        check(Path(argv[1]),argv[2])
     else:
-        raise SystemExit('Use no arguments, or the generated filename followed by mapped or clear.')
+        raise SystemExit('Use no arguments, or the generated filename followed by mapped, unique, blanks or clear.')
