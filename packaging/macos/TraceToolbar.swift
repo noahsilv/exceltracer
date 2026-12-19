@@ -59,7 +59,8 @@ final class TraceToolbar: NSObject, NSToolbarDelegate {
         direction.controlRepresentation=narrow ? .collapsed : .automatic
         window.titleVisibility = .visible
         window.contentView?.superview?.layoutSubtreeIfNeeded()
-        if let items=window.toolbar?.visibleItems, !items.isEmpty, !hasControls(items) {
+        // AppKit may move every item into overflow together.
+        if !hasControls(window.toolbar?.visibleItems ?? []) {
             // Some versions of AppKit reserve more space for the title.
             // Keep the window and accessibility name, yield its visual
             // space to the controls, and try the title again on widening.
