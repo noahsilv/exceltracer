@@ -162,16 +162,32 @@ function draw(model) {
         target.textContent = model.target;
         target.scrollTop = 0;
     }
-    element('status').textContent = model.status;
+    const status = element('status');
+    status.textContent = model.status;
     if (macToolbar) {
         // Keep a short reference inline. Give longer ones their own full
         // width line instead of competing with the footer for horizontal space.
-        target.classList.toggle('long', model.target.length > 12 || model.target.includes('\n'));
-        element('status').title = model.status;
-        if (model.target || innerWidth < 540) {
+        const inlineLimit = model.previous || model.next ? 8 : 12;
+        target.classList.toggle('long', model.target.length > inlineLimit || model.target.includes('\n'));
+        status.title = model.status;
+        status.setAttribute('aria-label', model.status);
+        // A page of expanded ranges adds two controls. Never put the
+        // instruction to close before saving behind an ellipsis or a tooltip.
+        const warning = model.status.match(/^(.* · )Close (?:trace )?before saving$/);
+        if (warning) {
+            const context = document.createElement('span');
+            context.textContent = warning[1];
+            status.replaceChildren(context, 'Close before saving');
+        }
+        else if (model.status === 'Local colors · Only on this Mac') {
+            const context = document.createElement('span');
+            context.textContent = ' · Only on this Mac';
+            status.replaceChildren('Local colors', context);
+        }
+        else if (model.target || innerWidth < 540) {
             const count = model.status.match(/^\d+ direct (?:precedent|dependent)(?: area)?s?(?= · )/);
             if (count)
-                element('status').textContent = count[0];
+                status.textContent = count[0];
         }
     }
     element('tint').textContent = model.tint;
@@ -319,6 +335,8 @@ if (macToolbar) {
     document.querySelector('.summary').append(button('list'));
     const footer = document.querySelector('footer');
     footer.prepend(element('target-formula'));
+    button('prev-page').title = 'Previous page';
+    button('next-page').title = 'Next page';
     const keep = document.createElement('button');
     keep.id = 'keep';
     keep.onclick = () => send('enter');

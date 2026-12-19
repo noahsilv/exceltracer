@@ -92,16 +92,45 @@ export async function testPanelDensity(context,markup) {
                 fits(cells[2],cells[2].firstChild.lastChild) && fits(cells[3],cells[3].lastChild) &&
                 arrow.top>=row.top-.5 && arrow.bottom<=row.bottom+.5;
             }
+            // Exercise the live footer after expanding enough ranges to
+            // paginate. A tooltip is not a visible reminder to close before saving.
+            model.list='Expand all';
+            draw(0);
+            const steady=Math.abs(rect($('#scroll')).top-area.top)<=.75;
+            model.list='Collapse all';
+            const save='Temporary colors · Close before saving';
+            const notices=[save,'Hidden cells shown · Close trace before saving',
+              'No direct precedents · Close before saving'];
+            const status=$('#status');
+            let footer=steady;
+            for (const [i,message] of notices.entries()) {
+              model.previous=i!==0;
+              model.next=i!==2;
+              model.status=message;
+              model.target=i===0?'=A1+A123':i===1?'=1+AC9999999':target;
+              draw(0);
+              const actions=Array.from(document.querySelectorAll('footer button')).filter(e=>e.offsetWidth);
+              footer &&= actions.length===5 && actions.every(e=>rect(e).right<=innerWidth+.5 &&
+                rect(e).bottom<=innerHeight+.5 && e.clientWidth+1>=e.scrollWidth) &&
+                $('#prev-page').title==='Previous page' && $('#next-page').title==='Next page' &&
+                status.title===message && status.getAttribute('aria-label')===message &&
+                /Close (trace )?before saving/.test(status.innerText) &&
+                status.scrollWidth<=status.clientWidth && rect(status).left>=0 &&
+                rect(status).bottom<=innerHeight+.5 && rect(status).height>=10;
+            }
+            model.previous=model.next=false;
+            model.status=save;
+            model.target=target;
             model.tree=false;
             draw(0);
-            return {capacity,worst,hidden,rowHeight,readable,font:getComputedStyle($('#rows td')).fontSize,
+            return {capacity,worst,hidden,rowHeight,readable,footer,font:getComputedStyle($('#rows td')).fontSize,
               controls:rect($('#close')).bottom<=innerHeight+1 && document.documentElement.scrollWidth<=innerWidth,
               formula:$('#formula').textContent===source && $('#target-formula').textContent===target};
           },{source,target});
           const label=[width,height,colorScheme,name,JSON.stringify(result)].join(' ');
           if (width===464 && height===250) assert.ok(result.capacity>=expected,label);
           assert.ok(result.rowHeight>=20 && result.worst<=.75 && result.hidden<=.75 &&
-            result.readable && result.controls && result.formula && result.font==='12px',label);
+            result.readable && result.footer && result.controls && result.formula && result.font==='12px',label);
           if (width===464 && height===250 && name==='long') await saveScreen(page,'panel-density-'+colorScheme);
           count++;
         }

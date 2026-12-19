@@ -85,8 +85,9 @@ export async function verifyVisuals(view,kind,stage) {
       assert.ok(measures.edgeSpread<=.5 && measures.rowSpread<=.5 && measures.drift<=1 &&
         measures.formulaDrift<=1 && measures.baseline<=.5,name+' misalignment '+JSON.stringify(measures));
       if (stage==='colors') {
-        const warning=await view.locator('#status').evaluate(el=>el.scrollWidth>el.clientWidth+1 ? el.title : el.textContent);
-        assert.match(warning,/Close before saving/,name);
+        const warning=await view.locator('#status').evaluate((el,panel)=>
+          el.scrollWidth>el.clientWidth+1 ? (panel?'':el.title) : el.innerText,kind==='panel');
+        assert.match(warning,/Close (trace )?before saving/,name);
       }
       if (stage==='numbers') assert.equal(measures.clippedValues,0,name+' clipped a formatted value');
     }
@@ -96,9 +97,9 @@ export async function verifyVisuals(view,kind,stage) {
 }
 
 // Recheck the same cross-sheet precedent with its shading active. The
-// longer Clear colors label must fit. At minimum width the save warning
-// may be abbreviated, with the complete message in its tooltip. Reset the
-// fixture before the rest of the selection-only regression checks.
+// longer Clear colors label must fit. The native floating window must
+// keep the save warning visible, including at its minimum width. Reset
+// the fixture before the remaining selection-only regression checks.
 export async function checkPreviewVisuals(pane,view,kind) {
   await pane.evaluate(()=>{window.allowColors=true;});
   await view.locator('#tint').click();
