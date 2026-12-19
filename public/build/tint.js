@@ -47,10 +47,10 @@ function ruleFormula(marker, until) {
 // Excel defines ConditionalFormat.id as a collection priority. It can be
 // reused, and deleting a rule can renumber the rest. Only the unique marker
 // identifies a preview. Never delete two cached objects across a renumber.
-async function readPreview(ctx, sheet, batch) {
-    const addresses = new Set(batch.rules.flatMap(item => item.address.split(',')));
+async function readPreview(ctx, sheet, batch, wholeSheet = false) {
+    const addresses = new Set(wholeSheet ? [undefined] : batch.rules.flatMap(item => item.address.split(',')));
     const collections = [...addresses].map(address => {
-        const formats = sheet.getRange(address).conditionalFormats;
+        const formats = (address === undefined ? sheet.getRange() : sheet.getRange(address)).conditionalFormats;
         formats.load('items/type');
         return formats;
     });
@@ -298,10 +298,24 @@ export class ExcelColors {
                 // Rescan after each deletion, including the last. A failed or
                 // partial delete must remain retryable, never look like success.
                 const limit = batch.rules.reduce((n, r) => n + r.address.split(',').length, 0) + 2;
+                const missing = new Set(batch.rules.map(item => item.marker));
+                let wholeSheet = false;
                 for (let attempt = 0; attempt <= limit; attempt++) {
-                    const [owned] = await readPreview(ctx, sheet, batch);
-                    if (!owned)
+                    const [owned] = await readPreview(ctx, sheet, batch, wholeSheet);
+                    if (!owned) {
+                        // Inserting a row can move a rule outside its original address.
+                        // Only request the sheet's conditional-format collection if a
+                        // marker was missing. Never load cell values on this path.
+                        if (!wholeSheet && missing.size) {
+                            wholeSheet = true;
+                            continue;
+                        }
                         return;
+                    }
+                    for (const marker of missing) {
+                        if (owned.custom.rule.formula.includes('"' + marker + '"'))
+                            missing.delete(marker);
+                    }
                     if (attempt === limit)
                         throw Error('Excel did not remove a preview rule');
                     owned.delete();

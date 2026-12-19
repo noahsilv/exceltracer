@@ -47,7 +47,11 @@ test('only a bounded list of numeric rectangles is sent to the helper',()=>{
 
 test('HTTPS overlay endpoint only accepts small same-origin JSON posts',async t=>{
   const identity=issuer.createIdentity(), received=[];
-  const server=createPaneServer(identity,{update(body){received.push(body);return 200;}});
+  let available=true;
+  const server=createPaneServer(identity,{async update(body){
+    if (!available) throw Error('Renderer closed');
+    received.push(body);return 200;
+  }});
   server.listen(0,'localhost');
   await once(server,'listening');
   t.after(()=>server.close());
@@ -69,6 +73,9 @@ test('HTTPS overlay endpoint only accepts small same-origin JSON posts',async t=
   assert.equal(await request({type:'text/plain'}),415);
   assert.equal(await request({data:'x'.repeat(4097)}),413);
   assert.equal(await request({data:'{'}),400);
+  available=false;
+  assert.equal(await request(),503);
+  available=true;
   assert.equal(await request(),200);
   assert.deepEqual(received,[frame]);
 });

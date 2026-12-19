@@ -81,6 +81,12 @@ export function createPanelBridge(send,{openWait=4800,pollWait=5000,idle=15000}=
       event.probe=item.probe;
     }
     if (index!==undefined) Object.assign(event,{index,revision});
+    // Losing focus must get through even after a long arrow-key burst.
+    // Drop obsolete navigation, but never discard a pending close.
+    if (action==='pause-tint') {
+      if (session.events.some(e=>['escape','enter','inactive'].includes(e.action))) return;
+      session.events=[];
+    }
     if (action==='escape' || action==='enter' || action==='inactive') session.events=[];
     if (session.events.length<32) session.events.push(event);
     respond(session);

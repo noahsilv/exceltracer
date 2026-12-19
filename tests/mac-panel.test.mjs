@@ -88,7 +88,8 @@ test('one event wait per trace, bounded queue, immediate Escape and shutdown cle
   assert.equal((await request('events')).status,409);
   input('ArrowDown');
   assert.equal(JSON.parse((await pending).value)[0].action,'ArrowDown');
-  for (let i=0;i<200;i++) input('ArrowUp',{repeat:true});
+  const burst=process.env.FT_STRESS==='1'?100000:200;
+  for (let i=0;i<burst;i++) input('ArrowUp',{repeat:true});
   assert.equal(JSON.parse((await request('events')).value).length,16);
   input('escape');
   assert.deepEqual(JSON.parse((await request('events')).value),[{action:'escape',repeat:false}]);
@@ -96,6 +97,18 @@ test('one event wait per trace, bounded queue, immediate Escape and shutdown cle
   await new Promise(resolve=>setImmediate(resolve));
   panel.close();
   assert.equal((await next).status,410);
+});
+
+test('loss of focus cancels queued arrows without dropping a pending close or restoration',async t=>{
+  const {open,request,input}=fixture(t);
+  await open();
+  for(let i=0;i<64;i++) input('ArrowDown',{repeat:true});
+  input('pause-tint');
+  input('resume-tint');
+  assert.deepEqual(JSON.parse((await request('events')).value).map(item=>item.action),['pause-tint','resume-tint']);
+  input('escape');
+  input('pause-tint');
+  assert.deepEqual(JSON.parse((await request('events')).value).map(item=>item.action),['escape']);
 });
 
 test('selection checks stay with this trace and cannot outrun Escape',async t=>{

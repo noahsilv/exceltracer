@@ -251,20 +251,38 @@ function windowCommand(item) {
         panelHidden = true;
         stopDisclosures();
         tintSelection();
-        if (tint.active)
-            void queue(async () => { await tint.clear(); showTraceCount(); });
-        else
-            syncWindow();
+        void queue(async () => {
+            if (closing || !openedAt || !traceWindow.native)
+                return;
+            pausedPanel ?? (pausedPanel = { ref: previewed, local: tint.onMac || tint.pendingMac || tint.pausedMac, revealed: visibility.active });
+            await pausePreview(previewed);
+        });
         return;
     }
     if (action === 'resume-tint' && traceWindow.native) {
         panelHidden = false;
         resumeDisclosures();
         tintSelection();
-        if (tint.enabled)
-            void queue(async () => { await markCells(); showTraceCount(); });
-        else
-            syncWindow();
+        void queue(async () => {
+            const saved = pausedPanel;
+            pausedPanel = undefined;
+            const ref = previewed;
+            if (!ref || !saved || ref !== saved.ref || closing || panelHidden || !traceWindow.native)
+                return;
+            if (!await stillSelected(ref)) {
+                await manualSelection();
+                return;
+            }
+            if (saved.revealed)
+                colorNote = 'Hidden cells restored · Move to preview again';
+            else if (tint.enabled && saved.local) {
+                colorNote = await tint.resume(ref, currentBranch()?.root.ref, nav.mode) ?? '';
+            }
+            else if (tint.enabled)
+                await markCells();
+            tintSelection();
+            showTraceCount();
+        });
         return;
     }
     if (action === 'inactive' && traceWindow.native) {
@@ -410,11 +428,15 @@ function drawFormula() {
     if (branch && highlighted) {
         for (const row of branch.references)
             if (row.part && isHighlighted(row, branch))
-                parts.push(row.part);
+                parts.push(...(row.occurrences || [row.part]));
         parts.sort((a, b) => a.start - b.start);
     }
-    else if (selected?.part && selected !== branch?.root)
-        parts.push(selected.part);
+    else if (selected?.part && selected !== branch?.root) {
+        if (!inTree() && selected.occurrences)
+            parts.push(...selected.occurrences);
+        else
+            parts.push(selected.part);
+    }
     let from = 0;
     for (const part of parts) {
         const mark = document.createElement('mark');
@@ -454,6 +476,22 @@ async function markCells() {
         colorNote = await tint.show(previewed, currentBranch()?.root.ref, nav.mode);
     }
     tintSelection();
+}
+// App changes release all temporary workbook changes. A local overlay
+// can only resume on the original selection before its lease expires.
+async function pausePreview(ref) {
+    if (ref && (tint.onMac || tint.pendingMac)) {
+        try {
+            await tint.suspend(ref);
+        }
+        finally {
+            await visibility.restore();
+        }
+        tintSelection();
+    }
+    else if (visibility.active || tint.active)
+        await clearPreview();
+    showTraceCount();
 }
 async function clearPreview() {
     colorNote = '';
@@ -497,6 +535,7 @@ function paintDisclosure(tr, entry) {
 let disclosureTicket = 0, disclosureTimer = 0;
 let panelRows;
 let panelHidden = false, checking = false;
+let pausedPanel;
 let nextCheck;
 let renderedRevision = -1;
 function stopDisclosures() {
@@ -508,6 +547,7 @@ function resetDisclosures() {
     stopDisclosures();
     panelRows = undefined;
     panelHidden = false;
+    pausedPanel = undefined;
 }
 function resumeDisclosures() {
     if (!floating())
@@ -1211,14 +1251,14 @@ async function close(restore, hostClosed = false) {
                 await selectReference(source);
             }
         }
-        else if (!restore && !hostClosed && previous?.previewAddress && await stillSelected(previous)) {
-            await selectReference(previous, true);
-        }
-        else if (!restore && group && !temporary) {
+        else if (!restore && !hostClosed && group && !temporary && await stillSelected(group)) {
             // Enter should never strand the user with an accidental multi-selection.
             const target = selected !== group.branch.root && selected?.ref?.sheetId === group.sheetId ? selected.ref :
                 { sheetId: group.sheetId, address: group.address.split(',')[0] };
-            await selectReference(target);
+            await selectReference(target, true);
+        }
+        else if (!restore && !hostClosed && previous?.previewAddress && await stillSelected(previous)) {
+            await selectReference(previous, true);
         }
     }
     finally {
@@ -1586,18 +1626,7 @@ Office.onReady(async (info) => {
                 void queue(async () => {
                     if (closing || floating() || ref !== previewed)
                         return;
-                    if (tint.onMac || tint.pendingMac) {
-                        try {
-                            await tint.suspend(ref);
-                        }
-                        finally {
-                            await visibility.restore();
-                        }
-                        tintSelection();
-                    }
-                    else if (visibility.active || tint.active)
-                        await clearPreview();
-                    showTraceCount();
+                    await pausePreview(ref);
                 });
         }
         else {

@@ -188,6 +188,12 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
     assert.ok(await child.locator('#tint').evaluate(button=>button.scrollWidth<=button.clientWidth+1 &&
       button.getBoundingClientRect().bottom<=innerHeight && button.getAttribute('aria-pressed')==='true'));
     await saveScreen(child,'panel-dependents-colors');
+    relay.input({token,value:'{"action":"pause-tint"}'});
+    await ruleCount(0);
+    await pane.waitForFunction(()=>hiddenRows.has('Cash Flow!6'),undefined,{timeout:3000});
+    relay.input({token,value:'{"action":"resume-tint"}'});
+    await child.waitForFunction(()=>!document.querySelector('#tint').disabled);
+    assert.equal(await pane.evaluate(()=>hiddenRows.has('Cash Flow!6')),true,'returning must not unhide a row in the background');
     await gridCheck(()=>pane.evaluate(()=>window.manualSelection('Debt!B4')));
     await child.waitForFunction(()=>document.querySelector('#step').textContent.includes('Grid selection'));
     assert.equal(await child.locator('#tint').textContent(),'');

@@ -15,14 +15,18 @@ async function updateOverlay(request,overlay) {
   if (!overlay) return 501;
   const size=Number(request.headers['content-length']);
   if (!Number.isInteger(size) || size<=0 || size>4096) return 413;
-  let json='';
+  let json='',frame;
   try {
     for await (const chunk of request) {
       json+=chunk;
       if (json.length>4096) return 413;
     }
-    return overlay.update(JSON.parse(json));
+    frame=JSON.parse(json);
   } catch { return 400; }
+  // A renderer can disappear before an asynchronous reply arrives.
+  // Respond as unavailable and keep serving the pane.
+  try { return await overlay.update(frame); }
+  catch { return 503; }
 }
 
 export function createPaneServer(options,overlay,{strictLocal=false,panel,cells}={}) {

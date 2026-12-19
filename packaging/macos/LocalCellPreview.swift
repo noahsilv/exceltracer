@@ -166,18 +166,34 @@ struct VisibleGrid {
     // columns and frozen split are never inferred from row or column counts.
     func rectangles(_ request:CellPreviewRequest) -> [[Int]] {
         guard request.valid, !bounds.isEmpty, !rows.isEmpty, !columns.isEmpty else { return [] }
+        // A hidden row can make adjacent onscreen headers have nonadjacent
+        // indices. Conversely a split or missing header can leave a real
+        // screen gap. Paint only spans with continuous measured edges.
+        func spans(_ headers:[Header],horizontal:Bool) -> [CGRect] {
+            var result=[CGRect]()
+            for header in headers {
+                let rect=header.rect
+                if let prior=result.last,
+                   horizontal ? rect.minX<=prior.maxX+1 : rect.minY<=prior.maxY+1 {
+                    result[result.count-1]=prior.union(rect)
+                } else { result.append(rect) }
+            }
+            return result
+        }
         var result=[[Int]]()
         for area in request.areas {
-            let r=rows.filter { (area[0]...area[2]).contains($0.index) }
-            let c=columns.filter { (area[1]...area[3]).contains($0.index) }
-            guard let first=r.first,let last=r.last,let left=c.first,let right=c.last else { continue }
-            let x=min(left.rect.minX,right.rect.minX), y=first.rect.minY
-            let rect=CGRect(x:x,y:y,width:max(left.rect.maxX,right.rect.maxX)-x,
-                            height:last.rect.maxY-y).intersection(bounds)
-            guard !rect.isNull,rect.width>=3,rect.height>=3,rect.width<=8192,rect.height<=8192,
-                  abs(rect.minX)<=65536,abs(rect.minY)<=65536 else { continue }
-            result.append([Int(rect.minX.rounded()),Int(rect.minY.rounded()),Int(rect.width.rounded()),
-                           Int(rect.height.rounded()),area[4]])
+            let ys=spans(rows.filter { (area[0]...area[2]).contains($0.index) },horizontal:false)
+            let xs=spans(columns.filter { (area[1]...area[3]).contains($0.index) },horizontal:true)
+            for y in ys {
+                for x in xs {
+                    let rect=CGRect(x:x.minX,y:y.minY,width:x.width,height:y.height).intersection(bounds)
+                    guard !rect.isNull,rect.width>=3,rect.height>=3,rect.width<=8192,rect.height<=8192,
+                          abs(rect.minX)<=65536,abs(rect.minY)<=65536 else { continue }
+                    guard result.count<24 else { return [] }
+                    result.append([Int(rect.minX.rounded()),Int(rect.minY.rounded()),Int(rect.width.rounded()),
+                                   Int(rect.height.rounded()),area[4]])
+                }
+            }
         }
         if request.areas.contains(where:{$0[4] != 1}) && !result.contains(where:{$0[4] != 1}) { return [] }
         return result

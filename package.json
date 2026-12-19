@@ -1,6 +1,6 @@
 {
   "name": "formula-trace",
-  "version": "0.3.8",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -15,6 +15,7 @@
     "start": "office-addin-debugging start manifest.xml desktop --app excel --no-debug --no-live-reload --dev-server-port 3000 --document examples/Debt-Model.xlsx",
     "stop": "office-addin-debugging stop manifest.xml",
     "build:portable": "npm run build && node scripts/build-portable.mjs",
+    "test:stress": "npm run build && node --max-old-space-size=192 --expose-gc tests/stress.mjs",
     "test:browser": "node tests/browser/trace.mjs",
     "package:mac": "npm run build:portable && bash packaging/macos/build.sh",
     "test:pkg": "bash packaging/macos/verify.sh"

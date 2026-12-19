@@ -694,6 +694,22 @@ try {
   assert.deepEqual(await locations(),['Group demo!A2','North Team!D1:D103']);
   await page.keyboard.press('Escape');
   await closedAt('Group demo!A2');
+  // A single list entry covers all matching source spans. The expression
+  // tree still treats each occurrence as its own component.
+  await page.evaluate(()=>{manualSelection('Repeat!A1');return commands.TraceInputs();});
+  await step('ArrowDown','Repeat!B1');
+  assert.deepEqual(await page.locator('#formula mark').allTextContents(),['B1','$B$1','B1%']);
+  await page.keyboard.press('h');
+  await page.waitForFunction(()=>document.querySelector('#highlight').getAttribute('aria-pressed')==='true');
+  assert.equal(await page.locator('#formula').textContent(),'=B1+$B$1+B1%');
+  assert.deepEqual(await page.locator('#formula mark').allTextContents(),['B1','$B$1','B1%']);
+  await page.keyboard.press('Escape');
+  await closedAt('Repeat!A1');
+  await page.evaluate(()=>{manualSelection('Group demo!A2');return commands.TraceInputs();});
+  await page.keyboard.press('h');
+  await page.waitForFunction(()=>window.active==='North Team!D1:D103');
+  await page.keyboard.press('Enter');
+  await closedAt('North Team!D1');
   // Native spill selection must not change the logical cell used by Enter.
   await page.evaluate(()=>{manualSelection('Spill!F2');return commands.TraceInputs();});
   await page.keyboard.press('ArrowDown');
@@ -1042,6 +1058,32 @@ try {
   assert.equal(await page.evaluate(()=>window.active),'Debt!B3');
   await page.keyboard.press('Escape');
   await closedAt('Debt!B3');
+  if (process.env.FT_BROWSER_STRESS==='1') {
+    // Real browser key events over the isolated Office host. Start clean
+    // every time and assert no stale tree, rule or reference survives.
+    await page.evaluate(()=>{
+      window.allowColors=true;
+      localStorage.setItem('formulaTrace.autoColors','on');
+    });
+    for (let i=0;i<100;i++) {
+      await page.evaluate(i=>{
+        manualSelection('Summary!B2');
+        return i%2 ? commands.TraceInputs() : commands.TraceUsers();
+      },i);
+      await step('ArrowDown',i%2?'Cash Flow!B4':'Cash Flow!B7');
+      await step('ArrowUp','Summary!B2');
+      if (i%3===0) await page.evaluate(()=>manualSelection('Summary!A5'));
+      await page.keyboard.press('Escape');
+      await closedAt('Summary!B2');
+      assert.deepEqual(await page.evaluate(()=>[colorRules.length,document.querySelectorAll('#rows tr').length,
+        document.querySelector('#formula').textContent]),[0,0,'']);
+    }
+    await page.evaluate(()=>{
+      window.allowColors=false;
+      localStorage.setItem('formulaTrace.autoColors','off');
+    });
+    console.log('100 additional keyboard sessions passed. No retained formula, rows or temporary rules after Escape.');
+  }
   await checkNumbers(page,async()=>page,'pane');
   await testLongFormula(page,async()=>page,'Right pane');
   assert.deepEqual(errors,[]);

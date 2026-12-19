@@ -273,7 +273,7 @@ function colorHost(t) {
   const rules=[own];
   const get=sheet.getRange.bind(sheet);
   sheet.getRange=address=>{
-    const r=get(address);
+    const r=get(address || 'B2');
     Object.defineProperty(r,'conditionalFormats',{get(){
       return {items:rules,load(){},add(type){
         const rule={id:'added-'+(++number),address,type,load(){},custom:{rule:{load(){}},format:{fill:{},font:{}}},
@@ -287,7 +287,7 @@ function colorHost(t) {
   const tint=new ExcelColors(clear=>void clear());
   t.after(()=>tint.clear());
   sheet.getRanges=address=>sheet.getRange(address.split(',')[0]);
-  return {rules,own,book,tint,busy(){fail=true;}};
+  return {rules,own,book,tint,sheet,busy(){fail=true;}};
 }
 
 test('AutoSave highlights only numeric cell bounds on this Mac without reading or writing formatting',async t=>{
@@ -708,14 +708,15 @@ test('a delayed Mac preview reply cannot rearm a closed trace or clear its repla
   assert.deepEqual(writes,[]);
 });
 
-test('1,200 simulated preview transitions keep only the current tags and always restore the original rule',async t=>{
+const moves=process.env.FT_STRESS==='1'?24000:1200;
+test(`${moves.toLocaleString('en-US')} simulated preview transitions keep only the current tags and always restore the original rule`,async t=>{
   const {rules,own,book,tint,busy}=colorHost(t);
   const original=JSON.stringify(own);
   const source=ref('J25');
   const samples=[ref('B2'),{...ref('C4'),previewAddress:'B2:C4'},ref('D8:H11'),
     ref('A1:T2000'),ref('A1:E50,F60:G80,P90'),ref('J25'),ref('A1:Z2000')];
   tint.enabled=true;
-  for (let i=0;i<1200;i++) {
+  for (let i=0;i<moves;i++) {
     const current=samples[i%samples.length];
     const before=rules.slice(1).map(r=>r.custom.rule.formula);
     const mode=i%2?'inputs':'dependents';
@@ -761,11 +762,12 @@ test('the temporary text stays legible on every preview color, including under a
   }
 });
 
-test('200 repeated spill, mixed visibility and hidden sheet cycles preserve the original outline',async t=>{
+const reveals=process.env.FT_STRESS==='1'?4000:200;
+test(`${reveals} repeated spill, mixed visibility and hidden sheet cycles preserve the original outline`,async t=>{
   const {sheet,state}=host(t);
   sheet.visibility='Hidden';
   const original=state(),visibility=new TraceVisibility();
-  for (let i=0;i<200;i++) {
+  for (let i=0;i<reveals;i++) {
     await visibility.prepare(ref(i%2?'B2':'C4'));
     assert.equal(sheet.visibility,'Visible');
     await visibility.prepare(ref('B2:D7'));
@@ -825,6 +827,25 @@ test('idle cleanup respects newer selections and the next move starts a fresh pr
   book.selection='B2';
   await tint.show(ref('B2'),undefined,'inputs');
   assert.equal(rules.length,2);
+  await tint.clear();
+  assert.deepEqual(rules,[own]);
+});
+
+test('inserting a row during a preview cannot strand the shifted formatting rule',async t=>{
+  const {rules,own,book,tint,sheet}=colorHost(t);
+  const get=sheet.getRange.bind(sheet);
+  sheet.getRange=address=>{
+    const cell=get(address || 'B2');
+    const formats=cell.conditionalFormats;
+    return Object.create(cell,{conditionalFormats:{value:{get items(){return rules.filter(r=>!address || r===own || r.address===address);},
+      load(){},add:formats.add}}});
+  };
+  tint.enabled=true;
+  book.selection='B2';
+  await tint.show(ref('B2'),ref('E7'),'inputs');
+  assert.equal(rules.length,3);
+  rules[1].address='E8';
+  rules[2].address='B3';
   await tint.clear();
   assert.deepEqual(rules,[own]);
 });

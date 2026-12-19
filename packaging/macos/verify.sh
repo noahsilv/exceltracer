@@ -72,6 +72,9 @@ grep -q 'min="14.0"' "$distribution"
 [[ "$(plutil -extract CFBundleVersion raw "$contents/Info.plist")" == "$version" ]]
 [[ "$(plutil -extract CFBundleIdentifier raw "$contents/Info.plist")" == io.github.noahsilv.formulatrace ]]
 [[ "$(plutil -extract LSUIElement raw "$contents/Info.plist")" == true ]]
+swiftc -O -D FORMULA_TRACE_APP scripts/trace-overlay.swift packaging/macos/LocalCellPreview.swift \
+  tests/GridWorkload.swift -o "$scratch/GridWorkload"
+"$scratch/GridWorkload"
 swiftc -D FORMULA_TRACE_APP -D PANEL_TEST scripts/trace-overlay.swift \
   packaging/macos/{LocalHelper,Launcher,LocalCellPreview,FloatingExplorer,TraceToolbar,MenuBarIcon}.swift \
   tests/MenuBarIconCheck.swift -o "$scratch/PanelCheck"

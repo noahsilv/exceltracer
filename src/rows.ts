@@ -3,7 +3,7 @@ import type { Trace, CellRef, Mode } from './excel.js';
 
 export interface TreeRow {
   title:string; info?:string; value?:string; ref?:CellRef; location?:string;
-  children?:TreeRow[]; part?:Part; group?:ReferenceGroup;
+  children?:TreeRow[]; part?:Part; occurrences?:Part[]; group?:ReferenceGroup;
 }
 interface Box {left:number;top:number;right:number;bottom:number}
 type ReferenceGroup =
@@ -221,13 +221,18 @@ export function traceTree(trace: Trace, mode: Mode): TreeRow {
 
 export function referenceRows(tree: TreeRow): TreeRow[] {
   const rows: TreeRow[] = [];
-  const seen = new Set<string>();
+  const first = new Map<string,TreeRow>();
   function visit(row: TreeRow) {
     if (row.ref) {
       const key = JSON.stringify([row.ref.sheetId, plain(row.ref.address)]);
-      if (!seen.has(key)) {
-        seen.add(key);
+      const prior=first.get(key);
+      if (!prior) {
+        first.set(key,row);
+        row.occurrences=undefined;
         rows.push(row);
+      } else if (prior.part && row.part) {
+        // The list has one row per link, while the formula can repeat it.
+        (prior.occurrences ??= [prior.part]).push(row.part);
       }
     }
     row.children?.forEach(visit);

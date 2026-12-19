@@ -240,13 +240,19 @@ export function traceTree(trace, mode) {
 }
 export function referenceRows(tree) {
     const rows = [];
-    const seen = new Set();
+    const first = new Map();
     function visit(row) {
         if (row.ref) {
             const key = JSON.stringify([row.ref.sheetId, plain(row.ref.address)]);
-            if (!seen.has(key)) {
-                seen.add(key);
+            const prior = first.get(key);
+            if (!prior) {
+                first.set(key, row);
+                row.occurrences = undefined;
                 rows.push(row);
+            }
+            else if (prior.part && row.part) {
+                // The list has one row per link, while the formula can repeat it.
+                (prior.occurrences ?? (prior.occurrences = [prior.part])).push(row.part);
             }
         }
         row.children?.forEach(visit);

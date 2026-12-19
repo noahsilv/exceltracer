@@ -51,6 +51,8 @@ const sample = {
   'Map example!E4': [80, '80', []],
   'Map example!B4': [50, '50', []]
 };
+sample['Repeat!A1']=['=B1+$B$1+B1%','2.01',['Repeat!B1']];
+sample['Repeat!B1']=[1,'1',[]];
 sample['Many links!A1']=[10,'10',[]];
 for(let i=1;i<=103;i++)sample['Many links!B'+i]=['=$A$1','10',['Many links!A1']];
 const sparse=[];
@@ -89,7 +91,7 @@ function sheet(id) {
     autoFilter:{isDataFiltered:false,load(){}},tables:{load(){},items:[]},
     getRangeByIndexes:(row,col,count)=>stripe(id,row,col,count),
     activate() { if (hiddenSheets.has(id)) throw Error('Hidden sheet');window.activeSheet = id; },
-    getRange: address => range(id + '!' + address),
+    getRange: address => address===undefined ? {conditionalFormats:{items:colorRules,load(){}}} : range(id + '!' + address),
     getRanges: address => group(address.split(',').map(a => range(id + '!' + a)))
   };
 }
