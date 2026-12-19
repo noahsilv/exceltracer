@@ -238,6 +238,7 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
         // Position exactly once. Redraws, worksheet clicks, arrow keys and
         // window resizes must never undo a manual drag.
         window.setFrame(initial,display:false)
+        bar.fit(in:window)
         if abs(window.frame.maxX-initial.maxX)<1 && abs(window.frame.maxY-initial.maxY)<1 {
             window.setAccessibilityHelp("Starts at the top right of Excel. Drag the title bar to move the trace.")
         }
@@ -446,7 +447,7 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
     }
 
     func windowDidResize(_ note:Notification) {
-        if let panel, !closing { controls?.fit(width:panel.frame.width) }
+        if let panel, !closing { controls?.fit(in:panel) }
     }
 
     func windowDidBecomeKey(_ note:Notification) {

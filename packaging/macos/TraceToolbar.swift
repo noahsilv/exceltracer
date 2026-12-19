@@ -42,12 +42,29 @@ final class TraceToolbar: NSObject, NSToolbarDelegate {
         bar.isVisible = true
     }
 
-    func fit(width:CGFloat) {
-        let compact=width<580
-        if compact && direction.controlRepresentation != .collapsed {
-            direction.controlRepresentation = .collapsed
-        } else if !compact && direction.controlRepresentation != .automatic {
-            direction.controlRepresentation = .automatic
+    private var compact:Bool?
+
+    private func hasControls(_ items:[NSToolbarItem]) -> Bool {
+        items.contains(where:{ $0 === direction }) &&
+        items.contains(where:{ $0.itemIdentifier == viewID }) &&
+        items.contains(where:{ $0.itemIdentifier == actionsID })
+    }
+
+    func fit(in window:NSWindow) {
+        let narrow=window.frame.width<580
+        // Only measure when entering a size class. A title change can
+        // itself cause layout while the user drags a window edge.
+        guard compact != narrow else { return }
+        compact=narrow
+        direction.controlRepresentation=narrow ? .collapsed : .automatic
+        window.titleVisibility = .visible
+        window.contentView?.superview?.layoutSubtreeIfNeeded()
+        if let items=window.toolbar?.visibleItems, !items.isEmpty, !hasControls(items) {
+            // Some versions of AppKit reserve more space for the title.
+            // Keep the window and accessibility name, yield its visual
+            // space to the controls, and try the title again on widening.
+            window.titleVisibility = .hidden
+            window.contentView?.superview?.layoutSubtreeIfNeeded()
         }
     }
 
@@ -186,11 +203,10 @@ final class TraceToolbar: NSObject, NSToolbarDelegate {
         window.contentView?.superview?.layoutSubtreeIfNeeded()
         guard let toolbar=window.toolbar, toolbar.isVisible else { return false }
         let visible=toolbar.visibleItems ?? []
-        print("Native toolbar at",window.frame.size,"visible",visible.map { $0.itemIdentifier.rawValue })
-        return direction.controlRepresentation == (window.frame.width<580 ? .collapsed : .automatic) &&
-            visible.contains(where:{ $0 === direction }) &&
-            visible.contains(where:{ $0.itemIdentifier == viewID }) &&
-            visible.contains(where:{ $0.itemIdentifier == actionsID })
+        print("Native toolbar at",window.frame.size,"title",window.titleVisibility == .visible,
+              "visible",visible.map { $0.itemIdentifier.rawValue })
+        return window.title=="Formula Trace" && hasControls(visible) &&
+            direction.controlRepresentation == (window.frame.width<580 ? .collapsed : .automatic)
     }
 
     // Dispatch only to this offscreen toolbar. No global events or workbook.
