@@ -311,6 +311,7 @@ function receive(serialized:string) {
         };
       }
     } catch { element('status').textContent='Could not display this trace. Switch to Right pane.'; }
+    return undefined;
 }
 if (native) {
   panelHost.traceReceive=receive;

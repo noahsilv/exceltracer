@@ -46,6 +46,7 @@ private final class Tint: NSView {
     }
 }
 
+@MainActor
 final class TraceShading {
     private var panels: [TintPanel] = []
     private var expiration: Double = 0
@@ -128,8 +129,11 @@ final class TraceShading {
         for panel in panels.dropFirst(count) where panel.isVisible { panel.orderOut(nil) }
         if timer == nil {
             let expiry=Timer(timeInterval:0.08,repeats:true) { [weak self] timer in
-                guard let self else { timer.invalidate(); return }
-                if !self.canDisplay { self.clear() }
+                // This timer is installed on RunLoop.main below.
+                MainActor.assumeIsolated {
+                    guard let self else { timer.invalidate(); return }
+                    if !self.canDisplay { self.clear() }
+                }
             }
             timer=expiry
             RunLoop.main.add(expiry,forMode:.common)
@@ -153,7 +157,7 @@ final class TraceShading {
 }
 
 #if !FORMULA_TRACE_APP
-private let portableOverlayService: Void = {
+private let portableOverlayService: Void = MainActor.assumeIsolated {
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
     let overlay = TraceShading(report: { count in
@@ -170,5 +174,5 @@ private let portableOverlayService: Void = {
         DispatchQueue.main.async { overlay.clear(); app.terminate(nil) }
     }
     app.run()
-}()
+}
 #endif

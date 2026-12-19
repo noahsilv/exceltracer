@@ -3,6 +3,7 @@ import AppKit
 // Use standard toolbar items. AppKit supplies Liquid Glass on macOS 26+
 // and adapts the controls to older systems, appearance and accessibility.
 // The content below the toolbar remains opaque. No screen sampling needed.
+@MainActor
 final class TraceToolbar: NSObject, NSToolbarDelegate {
     enum Command: String {
         case inputs, dependents, back, highlight, tree, sidebar, window, escape

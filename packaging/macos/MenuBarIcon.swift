@@ -2,6 +2,7 @@ import AppKit
 
 // Only the menu bar icon follows Excel. The HTTPS listener, shortcuts and
 // trace window must survive a switch to another app or a restart of Excel.
+@MainActor
 final class MenuBarIcon: NSObject {
     private enum Mode: String, CaseIterable {
         case excelOpen, excelFront, always, never

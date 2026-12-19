@@ -6,6 +6,12 @@ export class Navigator {
     }
     get canGoBack() { return this.trail.length > 0; }
     get previousView() { return this.trail[this.trail.length - 1]?.view; }
+    // Excel's shared runtime outlives its task pane. Keep only the explicit
+    // Return shortcut address in the pane after close, never the old trees.
+    reset() {
+        this.trail = [];
+        this.current = undefined;
+    }
     async refresh(mode, startNew = false) {
         const next = await this.inspect(mode);
         if (startNew || this.current?.sheetId !== next.sheetId || this.current?.address !== next.address)

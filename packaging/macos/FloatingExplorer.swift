@@ -6,7 +6,7 @@ import Carbon.HIToolbox
 // lives only while the trace can use it. The app gets an ID, not key data.
 private final class TraceEscape {
     private static let signature: OSType = 0x46544553 // FTES
-    private static var serial: UInt32 = 0
+    @MainActor private static var serial: UInt32 = 0
     private var handler: EventHandlerRef?
     private var shortcut: EventHotKeyRef?
     private var current: UInt32 = 0
@@ -34,7 +34,7 @@ private final class TraceEscape {
         return true
     }
 
-    @discardableResult func arm() -> Bool {
+    @MainActor @discardableResult func arm() -> Bool {
         precondition(Thread.isMainThread)
         if armed { return true }
         if handler == nil {

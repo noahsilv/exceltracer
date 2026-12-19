@@ -112,7 +112,7 @@ function syncWindow() {
     const rows = Array.from(byId('rows').querySelectorAll('tr'), tr => ({
         cells: Array.from(tr.cells, (cell, i) => (i === 0 ? cell.lastChild?.textContent : cell.textContent)?.slice(0, 1024) || ''),
         arrow: tr.querySelector('.twisty')?.textContent || '',
-        level: Number(tr.getAttribute('aria-level')),
+        level: Math.min(4095, Number(tr.getAttribute('aria-level'))),
         expanded: tr.getAttribute('aria-expanded'),
         active: tr.getAttribute('aria-current') === 'true',
         source: tr.classList.contains('source'),
@@ -1131,6 +1131,26 @@ async function back() {
     else if (tree)
         await preview(tree);
 }
+function releaseTrace() {
+    // Shared runtimes keep the pane alive after it disappears. A closed tree
+    // can hold many expanded groups and its old rows still have event handlers.
+    stopDisclosures();
+    nav.reset();
+    tree = outline = selected = undefined;
+    flat = [];
+    pageStart = 0;
+    renderedRevision = -1;
+    byId('rows').replaceChildren();
+    for (const id of ['formula', 'step', 'target-formula']) {
+        byId(id).replaceChildren();
+        byId(id).removeAttribute('title');
+    }
+    byId('pages').hidden = true;
+    button('list').hidden = true;
+    button('back').disabled = button('highlight').disabled = true;
+    button('highlight').setAttribute('aria-pressed', 'false');
+    byId('status').textContent = 'Select a cell and choose Precedents or Dependents.';
+}
 async function close(restore, hostClosed = false) {
     resetDisclosures();
     focusTicket++;
@@ -1143,8 +1163,28 @@ async function close(restore, hostClosed = false) {
     const keepOpening = temporary && !!previewed && (!hostClosed || restore) && await stillSelected(previewed).catch(() => false);
     if (keepOpening)
         restore = true;
-    // Keep the controls available for another Escape if Excel is busy.
-    await clearPreview();
+    try {
+        await clearPreview();
+    }
+    catch (error) {
+        // Escape has already hidden the native panel or disabled the dialog.
+        // Expose the pending cleanup in the pane, without changing the saved
+        // view. Never raise an old workbook on a host-initiated dismissal.
+        if (!hostClosed && traceWindow.active) {
+            traceWindow.close();
+            movingView = true;
+            try {
+                await Office.addin.showAsTaskpane();
+                sidebarHidden = false;
+                paneShown = true;
+            }
+            catch { /* The registered Return shortcut can still retry. */ }
+            finally {
+                movingView = false;
+            }
+        }
+        throw error;
+    }
     tint.enabled = false;
     paneShown = false;
     lastKey = undefined;
@@ -1182,8 +1222,6 @@ async function close(restore, hostClosed = false) {
     }
     finally {
         highlighted = undefined;
-        describeStep();
-        drawFormula();
         // Excel may refuse to return to a deleted, hidden or protected source.
         if (!hostClosed && !alreadyHidden) {
             try {
@@ -1196,9 +1234,12 @@ async function close(restore, hostClosed = false) {
                 paneShown = true;
                 openedAt = source;
                 closedRoot = undefined;
+                describeStep();
+                drawFormula();
                 throw Error('Excel could not close the explorer. Press Esc again or use the pane’s ×.');
             }
         }
+        releaseTrace();
     }
 }
 function dismiss(restore) {
@@ -1293,8 +1334,7 @@ function move(key) {
     if (key === 'ArrowRight' && !expanded)
         return toggle(row);
     const next = key === 'Home' ? tree : key === 'ArrowUp' ? flat[i - 1]?.row : flat[i + 1]?.row;
-    if (next)
-        return preview(next);
+    return next ? preview(next) : undefined;
 }
 document.addEventListener('pointerdown', event => { lastKey = undefined; focusTicket++; useVisiblePane(event); }, true);
 // VoiceOver can send a click with no preceding pointer event.
@@ -1514,7 +1554,7 @@ Office.onReady(async (info) => {
         Office.actions.associate('TraceUsers', () => runTrace('dependents'));
     }
     Office.actions.associate('ToggleMap', () => shortcutKey('map', 'office'));
-    Office.actions.associate('ReturnCell', () => openedAt && paneShown ? dismiss(true) : queue(back));
+    Office.actions.associate('ReturnCell', () => openedAt ? dismiss(true) : queue(back));
     Office.actions.associate('MapFromRibbon', (event) => {
         void queue(mapSheet).finally(() => event.completed());
     });

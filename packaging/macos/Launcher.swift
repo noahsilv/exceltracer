@@ -1,11 +1,14 @@
 import AppKit
+// The SDK exposes this read-only option name as a mutable CFString variable.
+// Limit compatibility handling to that declaration, read on the main actor.
+@preconcurrency import var ApplicationServices.kAXTrustedCheckOptionPrompt
 import ApplicationServices
 import ServiceManagement
 
 private let resources = Bundle.main.resourceURL!
 private let catalog = "~/Library/Containers/com.microsoft.Excel/Data/Documents/wef"
 private let receipt = NSHomeDirectory() + "/Library/Application Support/Formula Trace/Direct/localhost.cer"
-private let hasReceipt = { FileManager.default.fileExists(atPath:receipt) }
+private func hasReceipt() -> Bool { FileManager.default.fileExists(atPath:receipt) }
 
 // A fresh app can have no Background Task Management record. macOS 27
 // reports .notFound until the first explicit registration succeeds.
@@ -22,6 +25,7 @@ private final class SettingsBody: NSView {
     }
 }
 
+@MainActor
 private final class Launcher: NSObject, NSApplicationDelegate, NSToolbarDelegate {
     private var panel: NSWindow!
     private let settingsBody = SettingsBody(frame:.zero)

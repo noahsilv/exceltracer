@@ -21,9 +21,10 @@ function cellName(col, row) {
     return letters + row;
 }
 function bounds(address) {
-    const [a, b = a, ...extra] = plain(address).split(':');
-    if (!a || !b || extra.length || (!address.includes(':') && !coords(a)))
+    // Validate the original punctuation before removing absolute markers.
+    if (!/^(?:\$?[A-Z]{1,3}\$?[1-9]\d{0,6}(?::\$?[A-Z]{1,3}\$?[1-9]\d{0,6})?|\$?[A-Z]{1,3}:\$?[A-Z]{1,3}|\$?[1-9]\d{0,6}:\$?[1-9]\d{0,6})$/i.test(address))
         return;
+    const [a, b = a] = plain(address).split(':');
     const columns = /^[A-Z]+$/.test(a) && /^[A-Z]+$/.test(b);
     const rows = /^\d+$/.test(a) && /^\d+$/.test(b);
     const start = coords(columns ? a + '1' : rows ? 'A' + a : a);
@@ -32,8 +33,7 @@ function bounds(address) {
         return;
     const box = { left: Math.min(start[0], end[0]), top: Math.min(start[1], end[1]),
         right: Math.max(start[0], end[0]), bottom: Math.max(start[1], end[1]) };
-    if (box.left >= 1 && box.top >= 1 && box.right <= 16384 && box.bottom <= 1048576)
-        return box;
+    return box.right <= 16384 && box.bottom <= 1048576 ? box : undefined;
 }
 const size = (box) => (box.right - box.left + 1) * (box.bottom - box.top + 1);
 const encloses = (outer, inner) => outer.left <= inner.left && outer.top <= inner.top &&
@@ -196,12 +196,16 @@ export function traceTree(trace, mode) {
             row.children = part.children.map(describe);
             return row;
         }
-        const word = part.text;
+        // Prefix @, spill # and postfix % describe how Excel uses a reference.
+        // Keep the original span, but match the underlying address only when
+        // Excel itself reported the dependency. Never infer a link from text.
+        const word = part.text.replace(/^@\s*/, '').replace(/#?%+$/, '').replace(/#$/, '').trimEnd();
         const bang = word.lastIndexOf('!');
         const sheet = bang < 0 ? trace.sheet : word.slice(0, bang).replace(/^'|'$/g, '').replace(/''/g, "'");
-        const addr = plain(word.slice(bang + 1));
-        const box = bounds(addr);
-        const i = match(sheet, addr, box);
+        const source = word.slice(bang + 1).replace(/\s*:\s*/g, ':');
+        const addr = plain(source);
+        const box = bounds(source);
+        const i = box ? match(sheet, addr, box) : -1;
         if (i >= 0) {
             const r = trace.related[i];
             if (plain(r.label) === addr)
@@ -216,8 +220,8 @@ export function traceTree(trace, mode) {
             if (plain(r.label) === addr)
                 row.value = r.value || undefined;
         }
-        else if (/^(?:\d+(?:\.\d*)?(?:E[+-]?\d+)?|TRUE|FALSE|"(?:[^"]|"")*")$/i.test(word))
-            row.value = word;
+        else if (/^(?:\d+(?:\.\d*)?(?:E[+-]?\d+)?|TRUE|FALSE|"(?:[^"]|"")*")$/i.test(part.text))
+            row.value = part.text;
         return row;
     }
     const root = { title: trace.address, location: trace.sheet + '!' + trace.address, value: trace.value,
@@ -257,7 +261,7 @@ export class TraceOutline {
     constructor(trace, mode) {
         this.mode = mode;
         this.branches = new WeakMap();
-        this.collapsed = new Set();
+        this.collapsed = new WeakSet();
         // Keep hints in this trace only. A cell can have no direct references
         // and still have real children in the formula tree (e.g. =2+3).
         this.hints = new Map();
@@ -326,15 +330,36 @@ export class TraceOutline {
     // Switching between expression parts and links can introduce a folded
     // parent. Reopen only the path to the current row, without loading anything.
     reveal(target, components) {
-        const find = (row) => {
-            if (row === target)
+        const path = [];
+        for (const { row, depth } of this.walk(components)) {
+            path.length = depth;
+            if (row === target) {
+                for (const ancestor of path)
+                    this.collapsed.delete(ancestor);
                 return true;
-            if (!this.children(row, components)?.some(find))
-                return false;
-            this.collapsed.delete(row);
-            return true;
-        };
-        return find(this.root);
+            }
+            path.push(row);
+        }
+        return false;
+    }
+    // Formula nesting is finite, but users can load cell-to-cell chains of
+    // arbitrary depth. Walk one child at a time, without recursive JS calls.
+    *walk(components, enter) {
+        const stack = [{ rows: [this.root], index: 0 }];
+        while (stack.length) {
+            const frame = stack[stack.length - 1];
+            if (frame.index === frame.rows.length) {
+                stack.pop();
+                continue;
+            }
+            const row = frame.rows[frame.index++];
+            yield { row, depth: stack.length - 1 };
+            if (enter && !enter(row))
+                continue;
+            const children = this.children(row, components);
+            if (children?.length)
+                stack.push({ rows: children, index: 0 });
+        }
     }
     // Toggle the current list, including loaded branches and formula parts.
     // Never query new links recursively. Leave subdivisions of large ranges
@@ -342,47 +367,45 @@ export class TraceOutline {
     toggles(components) {
         const branches = [];
         let remaining = bulkLimit;
-        const visit = (row) => {
+        const stack = [this.root];
+        while (stack.length) {
+            const row = stack.pop();
             const children = this.children(row, components);
             if (!row.group && !children?.length)
-                return;
+                continue;
             if (row.group?.kind === 'range') {
                 const count = size(row.group.box);
                 const cost = count <= cellsPerBlock ? count : 100;
                 if (cost > remaining)
-                    return;
+                    continue;
                 remaining -= cost;
             }
             branches.push(row);
-            if (row.group?.kind !== 'range')
-                children?.forEach(visit);
-            else
-                for (const child of children || [])
-                    if (this.loaded(child))
-                        visit(child);
-        };
-        visit(this.root);
+            if (children)
+                for (let i = children.length - 1; i >= 0; i--) {
+                    if (row.group?.kind !== 'range' || this.loaded(children[i]))
+                        stack.push(children[i]);
+                }
+        }
         return branches;
     }
     listAction(components) {
         const rows = this.toggles(components);
-        if (rows.length)
-            return rows.some(row => this.collapsed.has(row)) ? 'Expand all' : 'Collapse all';
+        if (!rows.length)
+            return;
+        return rows.some(row => this.collapsed.has(row)) ? 'Expand all' : 'Collapse all';
     }
     toggleAll(components) {
         const branches = this.toggles(components);
         if (!branches.length)
             return;
         if (branches.every(row => !this.collapsed.has(row))) {
-            const fold = (row) => {
-                const children = this.children(row, components);
-                if (!children?.length)
-                    return;
+            for (const { row } of this.walk(components)) {
+                if (!this.children(row, components)?.length)
+                    continue;
                 if (row !== this.root || branches.length === 1)
                     this.collapse(row);
-                children.forEach(fold);
-            };
-            fold(this.root);
+            }
         }
         else {
             for (const row of branches)
@@ -392,7 +415,16 @@ export class TraceOutline {
     visible(components) {
         const entries = [];
         const path = new Set();
-        const visit = (row, owner, depth, parent) => {
+        const ancestors = [];
+        for (const { row, depth } of this.walk(components, () => entries[entries.length - 1].expanded)) {
+            while (ancestors.length > depth) {
+                const previous = ancestors.pop();
+                if (previous.key)
+                    path.delete(previous.key);
+            }
+            const parentEntry = ancestors[depth - 1]?.entry;
+            const owner = parentEntry?.branch ?? this.loaded(this.root);
+            const parent = parentEntry?.row;
             const key = row.ref && JSON.stringify([row.ref.sheetId, plain(row.ref.address)]);
             const circular = !!key && path.has(key);
             const loaded = this.loaded(row);
@@ -400,16 +432,14 @@ export class TraceOutline {
             const expandable = !circular && this.disclosure(row, components) === true;
             const expanded = expandable && !!children?.length && !this.collapsed.has(row);
             const branch = expanded && loaded ? loaded : owner;
-            entries.push({ row, depth, parent, owner, branch, expanded, expandable, circular });
-            if (!expanded)
-                return;
-            if (key)
-                path.add(key);
-            children.forEach(child => visit(child, branch, depth + 1, row));
-            if (key)
-                path.delete(key);
-        };
-        visit(this.root, this.loaded(this.root), 0);
+            const entry = { row, depth, parent, owner, branch, expanded, expandable, circular };
+            entries.push(entry);
+            if (expanded) {
+                if (key)
+                    path.add(key);
+                ancestors.push({ entry, key });
+            }
+        }
         return entries;
     }
 }

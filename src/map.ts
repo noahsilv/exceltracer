@@ -31,7 +31,18 @@ export function mapKind(formula: string, left: string, above: string, valueType:
   for (const [,qualifier] of qualifiers) {
     if (/\[[^\]]+\]/.test(qualifier)) return 'external';
   }
-  if (syntax.includes('!')) return 'sheet';
+  if (syntax.includes('!')) {
+    // Error tokens and structured column names can contain literal bangs.
+    // Workbook qualifiers were handled above, before skipping brackets.
+    const source=syntax.replace(/#(?:REF|DIV\/0|VALUE|NUM|NULL|SPILL|CALC|FIELD|BLOCKED|UNKNOWN|CONNECT|BUSY|PYTHON|GETTING_DATA)!/gi,'');
+    let depth=0;
+    for (let i=0;i<source.length;i++) {
+      if (depth && source[i]==="'" && /[\[\]'#@]/.test(source[i+1])) { i++;continue; }
+      if (source[i]==='[') depth++;
+      else if (source[i]===']' && depth) depth--;
+      else if (!depth && source[i]==='!') return 'sheet';
+    }
+  }
   // Only positively identify expressions made up of literals and operators.
   if (/^(?:[=+\-*/^%&<>().,\s\d]|""|TRUE\b|FALSE\b|\dE[+-]?\d)+$/i.test(syntax)) return 'constant';
   return 'unique';

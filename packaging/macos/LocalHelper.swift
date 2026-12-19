@@ -104,7 +104,7 @@ private final class Vault {
     }
 }
 
-final class LocalHelper {
+final class LocalHelper: Sendable {
     private let task = Process()
     private let input = Pipe()
     private let output = Pipe()

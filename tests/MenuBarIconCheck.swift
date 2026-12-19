@@ -2,6 +2,7 @@ import AppKit
 
 // Exercise the native picker and workspace notifications without closing,
 // launching or activating Excel, or changing the installed app's preferences.
+@MainActor
 func checkMenuBarIcon() {
     let domain = "FormulaTrace.Check."+UUID().uuidString
     let defaults = UserDefaults(suiteName:domain)!

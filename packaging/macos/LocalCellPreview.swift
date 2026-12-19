@@ -502,14 +502,21 @@ private enum ExcelBounds {
     }
 }
 
+@MainActor
 final class LocalCellPreview {
     private let renderer:TraceShading
     private let traceVisible:()->Bool
     private let worker=DispatchQueue(label:"formula-trace.excel-headers",qos:.userInitiated)
     private var ticket=0
     private var outstanding=false
-    private var replacement:(CellPreviewRequest,(String)->Void)?
-    private var activeWindow:AXUIElement?
+    private var replacement:(CellPreviewRequest,@MainActor @Sendable (String)->Void)?
+    // The worker is the sole AX reader. The main actor compares immutable
+    // window identities only, never querying Excel from an event handler.
+    private struct WindowIdentity: @unchecked Sendable, Equatable {
+        let handle:AXUIElement
+        static func == (a:Self,b:Self) -> Bool { CFEqual(a.handle,b.handle) }
+    }
+    private var activeWindow:WindowIdentity?
     private var measuredView:CGRect?
     private var owner:String?
     private(set) var status="idle"
@@ -530,7 +537,7 @@ final class LocalCellPreview {
         cancelled?.1("hidden")
         renderer.clear()
     }
-    func display(_ request:CellPreviewRequest,completion:@escaping (String)->Void) {
+    func display(_ request:CellPreviewRequest,completion:@escaping @MainActor @Sendable (String)->Void) {
         guard request.valid else { clear();completion("unavailable");return }
         guard !request.areas.isEmpty else { clear();completion("hidden");return }
         if request.owner != owner { clear();owner=request.owner }
@@ -577,7 +584,8 @@ final class LocalCellPreview {
                     resolved=(next.0,next.1,next.2+" · \(observers) updates · "+capabilities)
                 } else { resolved=next }
             }
-            let (window,boxes,reason)=resolved
+            let (observed,boxes,reason)=resolved
+            let window=observed.map { WindowIdentity(handle:$0) }
             let viewport=canvas
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -593,7 +601,7 @@ final class LocalCellPreview {
                 guard self.ticket==serial,Date().timeIntervalSince1970*1000+1300 < request.until else {
                     completion("hidden");return
                 }
-                if let active=self.activeWindow,let window,!CFEqual(active,window) {
+                if let active=self.activeWindow,let window,active != window {
                     self.renderer.clear();self.status="changed";completion("unavailable");return
                 }
                 self.status=reason

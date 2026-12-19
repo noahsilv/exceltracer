@@ -507,6 +507,33 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
       await pane.waitForFunction(()=>!window.visible && window.active==='Summary!B2');
     }
     console.log('Cold workbook shortcuts opened once, with no hidden pane focus and no old tint on Escape.');
+    // A native close hides its panel immediately. If temporary cleanup is
+    // rejected, the user must be able to retry in the sidebar, even if the
+    // original panel has stopped accepting input. Preserve the saved view.
+    await pane.evaluate(()=>{
+      window.allowColors=true;
+      localStorage.setItem('formulaTrace.autoColors','on');
+      window.manualSelection('Summary!B2');
+      return commands.TraceInputs();
+    });
+    await opened();
+    await child.keyboard.press('ArrowDown');
+    await active('Cash Flow!B4');
+    await ruleCount(1);
+    await pane.evaluate(()=>{
+      const rule=colorRules[0],remove=rule.delete;
+      rule.delete=()=>{rule.delete=remove;throw Error('Excel is editing');};
+    });
+    const goneOnError=child.waitForEvent('close',{timeout:5000});
+    await child.keyboard.press('Escape');
+    await goneOnError;
+    await pane.waitForFunction(()=>window.visible && document.querySelector('#status').textContent.includes('press Esc again'),undefined,{timeout:4000});
+    assert.equal(await pane.evaluate(()=>localStorage.getItem('formulaTrace.explorerView')),'window');
+    assert.equal(await pane.evaluate(()=>colorRules.length),1);
+    await pane.keyboard.press('Escape');
+    await pane.waitForFunction(()=>!window.visible && window.active==='Summary!B2' && !colorRules.length);
+    await pane.evaluate(()=>localStorage.removeItem('formulaTrace.autoColors'));
+    console.log('Failed floating Escape preserved the pending cleanup, with a visible retry and no stranded color.');
     await checkNumbers(pane,async()=>{await opened();return child;},'panel');
     await testLongFormula(pane,async()=>{await opened();return child;},'Mac panel',
       action=>relay.input({token,value:JSON.stringify({action})}));

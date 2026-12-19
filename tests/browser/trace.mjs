@@ -408,6 +408,7 @@ try {
     assert.equal(await page.locator('#highlight').getAttribute('aria-pressed'),'false');
     assert.equal(await page.locator('#rows .highlighted').count(),0);
     assert.equal(await page.locator('#tint').getAttribute('data-mode'),'off');
+    await page.waitForFunction(()=>!document.querySelector('#rows tr') && !document.getElementById('formula').textContent,undefined,{timeout:2500});
     if (areas.length) await once(events,'tint-cleared',{signal:AbortSignal.timeout(2000)});
     assert.deepEqual(areas,[]);
   }
