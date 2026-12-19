@@ -90,6 +90,16 @@ try {
     await startup.waitForFunction(()=>!!window.commands.TraceInputs && !!window.commands.ReturnCell);
     assert.equal(await startup.evaluate(()=>colorRules.length),0,'runtime warm-up must not format a workbook');
     const rules=()=>startup.evaluate(()=>colorRules.map(rule=>[rule.key,rule.custom.format.fill.color]));
+    const waitIdle=async expected=>{
+      const start=performance.now();
+      await startup.waitForFunction(()=>!colorRules.length &&
+        document.querySelector('#tint').textContent==='Color cells',null,{timeout:120000,polling:200});
+      const elapsed=(performance.now()-start)/1000;
+      assert.ok(elapsed>=87,'a temporary preview disappeared prematurely');
+      assert.equal(await startup.evaluate(()=>window.active),expected);
+      assert.equal(await startup.evaluate(()=>window.visible),true);
+      return elapsed.toFixed(1);
+    };
     for (const [command,direction] of [['TraceInputs','precedents'],['TraceUsers','dependents']]) {
       await startup.evaluate(cmd=>commands[cmd](),command);
       assert.deepEqual(await rules(),[['Blank!A1','#F9BED2']]);
@@ -103,6 +113,14 @@ try {
     await startup.keyboard.press('ArrowDown');
     await startup.waitForFunction(()=>window.active==='Blank!D4' && colorRules.length===2);
     assert.deepEqual(await rules(),[['Blank!B2','#F9BED2'],['Blank!D4','#ACD9FF']]);
+    if (process.env.FT_IDLE_STRESS==='1') {
+      const elapsed=await waitIdle('Blank!D4');
+      await startup.keyboard.press('ArrowUp');
+      await startup.waitForFunction(()=>window.active==='Blank!B2' && colorRules.length===1);
+      await startup.keyboard.press('ArrowDown');
+      await startup.waitForFunction(()=>window.active==='Blank!D4' && colorRules.length===2);
+      console.log('Excel preview tags cleared after',elapsed,'seconds. Same selection, automatic color resumed.');
+    }
     await startup.locator('#tint').click();
     await startup.waitForFunction(()=>!colorRules.length && document.querySelector('#tint').textContent==='Color cells');
     await startup.keyboard.press('ArrowDown');
@@ -175,6 +193,20 @@ try {
     }
     await startup.waitForFunction(()=>document.getElementById('step').textContent.includes('H4:J5'));
     assert.deepEqual(frames.at(-1).areas,[[2,2,2,2,1],[4,8,5,10,0]]);
+    if (process.env.FT_IDLE_STRESS==='1') {
+      const before=frames.length;
+      const elapsed=await waitIdle('Blank!H4:J5');
+      const requests=frames.length-before;
+      assert.deepEqual(frames.at(-1).areas,[]);
+      assert.ok(requests>0 && requests<170,'local preview renewal loop exceeded the expected rate');
+      await startup.keyboard.press('ArrowUp');
+      await startup.waitForFunction(()=>window.active==='Blank!F7');
+      await hasLocal();
+      await startup.keyboard.press('ArrowDown');
+      await startup.waitForFunction(()=>window.active==='Blank!H4:J5');
+      await hasLocal();
+      console.log('Local preview cleared after',elapsed,'seconds and',requests,'lease messages. Same selection, no rules, resumed.');
+    }
     await startup.evaluate(()=>{window.visible=false;document.dispatchEvent(new Event('visibilitychange'));});
     await startup.waitForFunction(()=>document.getElementById('tint').textContent==='Color cells');
     assert.deepEqual(frames.at(-1).areas,[]);
