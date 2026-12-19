@@ -4,6 +4,54 @@ The synthetic workbook was tested in Microsoft Excel for Mac 16.115.3. After cho
 
 ## Evidence and release checks
 
+### 1.0.0 review and stress tests
+
+This review followed the trace from the manifest and ribbon through Office.js, address and expression parsing, expansion, the pane and dialog, the native Mac window, local HTTPS and packaging. It also covered the generated portable build, fixture generation, tests and documentation. Third-party dependencies were checked against npm advisories. They did not receive individual source audits.
+
+The review used [Google’s reviewer checklist](https://google.github.io/eng-practices/review/reviewer/looking-for.html) for design, concurrency and scope, the [Swift and TypeScript review guides](https://github.com/awesome-skills/code-review-skill) for implementation details, [systematic debugging](https://github.com/obra/superpowers/tree/main/skills/systematic-debugging) to reproduce failures before changing code and [fast-check](https://github.com/dubzzz/fast-check/tree/main/skills/javascript-testing-expert) for seeded properties. External guides supplied criteria. Only the locked development dependency `fast-check` runs inside the tests.
+
+| Area | Regression checked |
+| --- | --- |
+| Formula parsing | Repeated cell references, quoted sheet names, errors, spill and implicit-intersection operators, mixed absolute addresses and malformed ranges. |
+| Navigation | A 6,000-level chain previously exhausted the call stack. Iterative traversal now handles folding, reopening and changing views. Back verifies a fresh source inspection and discards stale nested rows after an edit. |
+| Memory | Closing drops retained rows, formulas and history. Up to 100 destinations are kept while the cached outlines collectively use at most 12,000 loaded rows. Older large views rebuild on Back. |
+| Color and visibility | A row insertion can move a preview tag. Cleanup follows the exact tag, preserves unrelated rules and allows retry after a rejected close. Leaving the foreground restores temporary visibility. |
+| Mac display | Fragmented headers cannot cause a local tint to paint across an unmeasured gap. The app skips unverified positions, limits native panels and drops stale queued movement on focus loss. |
+| Formula Map | Changed operators in copied blocks, mixed references, validation, literal and cross-sheet formulas, no-fill options, spill outputs, priority over existing rules, cancellation and removal. Sparse sheets have explicit cell and area limits. |
+
+#### Repeatable local runs
+
+Use Node.js 22 or later. Run the following from a clean checkout on macOS. The two browser runs use real keyboard events with a simulated Excel host.
+
+```sh
+npm ci
+npm run build:portable
+npm test
+FT_PROPERTY_RUNS=100000 npm run test:stress
+npx playwright install webkit
+FT_BROWSER_STRESS=1 npm run test:browser
+CHROMIUM_EXECUTABLE="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" FT_BROWSER_STRESS=1 npm run test:browser
+git diff --exit-code -- public/build portable
+```
+
+`npm run test:stress` uses a 192 MiB Node heap limit and one test file at a time. The default is 50,000 trials per property. The longer run doubles this to 500,000 generated cases in all using seed 314159. The [Mac workflow](.github/workflows/test.yml) runs the ordinary tests, WebKit, packaging and the native checks on Apple silicon and Intel. Run the extended stress suite separately.
+
+- The local suite passed 122 tests. The extended run included 24,000 simulated preview changes, 4,000 spill and visibility cycles, 100,000 queued key events, 20,000 levels of depth, 25,000 links in one list, whole-sheet subdivisions, 26,000 ordinary jumps and 96 further 5,000-link lists.
+- A million formula comparisons detected all 10,000 deliberately changed operators. The simulated two-million-cell grid ending at XFD1048576 checked the color of every cell and verified one write per cell. A separate sparse case placed values at A1 and XFD1048576 without reading the empty rectangle.
+- Peak retained Node heap for 100 successive 1,500-link views fell from 39.04 MiB to 2.96 MiB with all 100 return addresses available. In a separate repeated workload the post-collection heap grew by 0.15 MiB. These figures describe the test process. They cannot establish how much memory Excel or WebKit will use.
+- WebKit and Chromium checks cover an 8,192-character formula with 198 links, independent scrolling, both appearances, narrow widths, keyboard navigation, Escape, focus, settings and 100 extra open-and-close sessions per engine.
+- The native suite includes 10,000 grid layouts, gaps, frozen headers, window placement, Liquid Glass controls, focus handling and keyboard cleanup. The package test also checks both architectures, startup, loopback HTTPS, isolated setup and removal. See [signing and release verification](MAC-DIRECT.md#sign-and-notarize-the-installer).
+
+#### Formula Map in desktop Excel
+
+The category comparison follows [Arixcel’s public guide](https://www.arixcel.com/explorer/functions/map). Formula Trace maps the active worksheet only. The test deliberately puts an exception in E5 of a D4:F6 copy pattern. Its left and upper neighbors are consistent with a copied multiplication. The exception uses addition. The first formula in a block also has no matching predecessor.
+
+1. Run `python3 -B tests/map-fixture.py` and open only the generated synthetic file. Confirm the pink E5 and F8, the purple conditional rule on row 6 and the validated whole-number input B5.
+2. Press **Control+Shift+M**. If Excel asks which command to use, select **FormulaMap (Formula Trace)**. With the default palette, expect 24 colored cells including gold E5, green F5, blue E6 and taupe F6. Check legibility over existing fills.
+3. With the map on, save and close this disposable copy. Run `python3 -B tests/map-fixture.py "PATH" mapped` to verify each address, its stored color and the original styles, conditional rule and validation.
+4. Reopen the same copy and press **Control+Shift+M** again. Save and close it and run `python3 -B tests/map-fixture.py "PATH" clear`. All added rules should be gone.
+5. Under **Map colors**, enable **Show only unique formulas** and disable **Analyze unique formulas**. The only colored cells should be D4, E5, D8 and E8. Clear the map and restore the previous settings.
+
 ### 0.3.8 release checks
 
 Run `python3 tests/make-preview-fixture.py` to make a disposable copy in `.trace-checks`. It uses only the repository’s synthetic Mac sample. The active cell is Summary!R35 at 75% zoom with frozen rows and columns and a scrolled viewport.

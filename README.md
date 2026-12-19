@@ -6,14 +6,14 @@ Select a cell and press **Control+Q** to see which cells feed it. Press **Contro
 
 Apple notarized this Developer ID–signed installer. It installs only in your home Applications folder (`~/Applications`) and requires no administrator account. [Release notes](https://github.com/noahsilv/exceltracer/releases/tag/v0.3.8) · [Checksum](https://github.com/noahsilv/exceltracer/releases/download/v0.3.8/Formula-Trace-0.3.8.pkg.sha256)
 
-Version 0.3.8 adds [temporary cell colors](#temporary-cell-colors), previews of entire spill ranges and [automatic reveal of hidden details](#hidden-details). With AutoSave on, colors stay on this Mac and hidden details stay closed.
+The **1.0.0 review build** adds a [formula consistency map](#formula-map) with a unique-only filter, restores edited traces on Back and reduces memory held by deep navigation. The installer above is the last verified release while Mac checks continue.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/references-dark.png">
   <img src="docs/images/references-light.png" width="580" alt="The sample trace shows Summary B2 at 1.50x, Cash Flow B4 at 150 and Debt B4 at 100. Cash Flow B4 is selected.">
 </picture>
 
-[Install](#install-on-a-mac) · [Settings](#where-to-find-settings) · [Shortcuts](#keyboard-and-mouse-controls) · [Troubleshooting](#troubleshooting) · [Windows](#run-on-windows) · [Tests](TESTING.md)
+[Install](#install-on-a-mac) · [Settings](#where-to-find-settings) · [Shortcuts](#keyboard-and-mouse-controls) · [Formula Map](#formula-map) · [Troubleshooting](#troubleshooting) · [Windows](#run-on-windows) · [Tests](TESTING.md)
 
 ## Install on a Mac
 
@@ -33,6 +33,8 @@ You need Microsoft 365 desktop Excel with developer add-ins enabled. The app inc
 The app opens a fresh copy of a synthetic workbook. Select **Summary!B2** and press **Control+Q**. The value is 1.50x, calculated from **Cash Flow!B4** (150) and **Debt!B4** (100). Press **Down**, then **Right** to expand Cash Flow!B4 and see B2 (200) and B3 (50).
 
 Press **Escape** to return to Summary!B2. Press **Control+Shift+Q** to find **Cash Flow!B7** and **Debt!B7**, the two formulas that use the result. On a Mac, use the **Control** key (⌃). **Command+Q** quits the foreground app.
+
+Try **Control+Shift+M** on the **Map example** sheet. In row 4, C4 and D4 match the formula to their left. E4 is a hardcoded input. Press the same shortcut again to restore the original colors.
 
 ## Where to find settings
 
@@ -115,6 +117,8 @@ Use **Home** to return to the first row and repeat the current shortcut to open 
 
 Ranges of up to 1,000 cells open into individual cells. Larger ranges open in blocks. Use **Right** on a block to see more. A single **Expand all** generates at most 5,000 rows from ranges. Any remaining blocks can still be opened individually. The pane displays 100 rows per page and the arrow keys cross page boundaries. To trace a whole range as a new list, select its row and press the shortcut for the direction you want.
 
+**Back** keeps up to 100 destinations. Returning checks the current source in Excel. After an edit, or when an older large view has been discarded, the explorer rebuilds the list. It reselects the previous direct link if it still exists.
+
 ## Temporary cell colors
 
 Excel selects the cell or range itself, even with frozen panes, scrolling or zoom. Tracing a dynamic array’s formula or one of its results selects the whole spill. Press **Enter** to go to the individual reference, or **Esc** to return to the opening cell. For a legacy array, Formula Trace uses the range Excel supplies.
@@ -141,17 +145,38 @@ Without local color support, AutoSaved files use Excel’s selection. The defaul
 
 ### Hidden details
 
-Following a link can reveal a normally hidden worksheet and the referenced rows or columns inside a collapsed outline. Formula Trace records just the hidden rows and columns it opens. Moving to another reference, clicking in the worksheet, pressing Escape or closing the explorer restores that visibility. On a hidden sheet, restoring visibility takes priority over keeping a destination with Enter. No outline levels are removed, and unrelated groups stay as they were.
+Following a link can reveal a normally hidden worksheet and the referenced rows or columns inside a collapsed outline. Formula Trace records just the hidden rows and columns it opens. Moving to another reference, clicking in the worksheet, pressing Escape or closing the explorer restores that visibility. When Excel or the floating window reports that it has left the foreground, the explorer also restores temporary visibility. On a hidden sheet, restoring visibility takes priority over keeping a destination with Enter. No outline levels are removed, and unrelated groups stay as they were.
 
 **Close the trace before saving.** Excel stores visibility in the workbook. Even a successful reveal and restore can mark the file as changed. A save during a reveal, a crash or a forced shutdown can preserve the temporary state. If Excel is busy, finish editing and retry Escape before saving.
 
 The preview leaves AutoSave, read-only and protected workbooks, protected worksheets and very hidden sheets alone. It skips row reveals when a worksheet or table filter is active. To keep navigation responsive, automatic reveals cover up to 24 areas and check up to 512 rows and columns with potentially mixed visibility. Expand a large range and preview a smaller block to see its details.
 
-### Formula Map
+## Formula Map
 
-**Map**, **Home → Toggle Formula Map** or **Control+Shift+M** adds conditional formatting to the active sheet. Saving the workbook saves those rules. Toggle again to remove Formula Trace’s rules and reveal the underlying formatting. Toggle off and on to refresh after edits.
+To check for a broken copy pattern, press **Control+Shift+M** or choose **Home → Toggle Formula Map**. On first use, Excel may offer **Macro** and **FormulaMap (Formula Trace)** for the same shortcut. Choose **FormulaMap** to assign the shortcut to the map. You can also use **Map** in the right pane.
 
-The map compares relative R1C1 formulas with the cells above and to the left. It can distinguish copied formulas, hardcoded numbers, cross-sheet references, external links and literal-only formulas. Edit categories and colors under **Map colors** before applying a new map.
+**A map saves with the workbook, including with AutoSave.** The command adds identifiable conditional formatting to the active worksheet. Use it on a copy if you want the results to stay private. Press the same shortcut again, even after saving and reopening, to remove the map and reveal the underlying fills, fonts and rules. To refresh after changing formulas, turn the map off and on again. Mapping one worksheet leaves other worksheets alone.
+
+Excel’s relative R1C1 notation lets formulas copied across or down compare equally even when their cell addresses change. Each formula is compared with the formula immediately to its left and the one above. The map compares the formulas themselves, even when different formulas return the same value.
+
+| Default color | What the formula matches |
+| --- | --- |
+| Blue | Left only, copied across |
+| Green | Above only, copied down |
+| Taupe | Both neighbors |
+| Gold | Neither neighbor, a unique formula |
+
+For example, suppose D4 contains `=$B4*D$2` and you fill D4:F6 from it. F6 matches both neighbors. Replacing the multiplication in E5 with addition makes E5 gold. F5 still matches above and E6 still matches left. **Unique** is a cue to inspect a formula. It can also be the first cell of a valid block or the start of a different calculation.
+
+<img src="docs/images/formula-map.svg" width="594" alt="D4 starts the copied block. E5 uses plus instead of multiplication and is gold. F5 matches above, E6 matches left and F6 matches both.">
+
+Open **Home → Explore Formula → Map colors** before mapping.
+
+- **Show only unique formulas** hides copied formulas, inputs and labels. Use it to scan a dense model for exceptions.
+- **Analyze unique formulas** separates cross-sheet links, external links and recognizable constant-only expressions into their own colors. Turn it off for one color on all unmatched formulas.
+- The legend also distinguishes validated inputs, numbers and logical values, and text labels. **Empty cell** is off by default. Uncheck a category to leave it unchanged, choose a color swatch to customize it or use **Restore defaults**. Changes apply to the next map.
+
+The map uses the sheet’s value area. On sheets spanning more than two million cells, it checks up to two million populated cells in up to 512 areas and skips the blank space between them. Turn off **Empty cell** for these sheets. Larger or more fragmented sheets get a size warning. [How the map is tested](TESTING.md#formula-map-in-desktop-excel)
 
 ## Updates and removal
 
@@ -240,7 +265,7 @@ See [TESTING.md](TESTING.md#evidence-and-release-checks) for release-specific re
 
 ## Verification and source
 
-Use Node.js 22 or later and run `npm ci`. Run `npm run build:portable` to rebuild the compiled pane and localhost certificate helper. Run `npm test` for TypeScript and unit tests. Install WebKit with `npx playwright install webkit`, then run `npm run test:browser` for keyboard and layout checks. The optional `npm run validate` submits the development manifest to Microsoft’s validator.
+Use Node.js 22 or later and run `npm ci`. Run `npm run build:portable` to rebuild the compiled pane and localhost certificate helper. Run `npm test` for TypeScript and unit tests. Use `npm run test:stress` for bounded high-volume checks of formulas, maps, previews, navigation history and memory. See [the review and test results](TESTING.md#100-review-and-stress-tests). Install WebKit with `npx playwright install webkit`, then run `npm run test:browser` for keyboard and layout checks. The optional `npm run validate` submits the development manifest to Microsoft’s validator.
 
 ### Build the Mac installer
 

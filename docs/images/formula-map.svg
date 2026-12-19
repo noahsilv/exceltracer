@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="594" height="250" viewBox="0 0 594 250" role="img" aria-labelledby="title desc">
+  <title id="title">Finding a change in a copied block</title>
+  <desc id="desc">In D4 to F6 all formulas multiply the row's units by the column's price, except E5 which adds. D4 starts the block. E5 matches neither neighbor. F5 still matches above, E6 matches left and F6 matches both.</desc>
+  <style>
+    text {font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:15px;text-anchor:middle;fill:#253446}
+    .head {font-weight:600;fill:#596777}
+    .formula {font-family:"SFMono-Regular",Consolas,"Liberation Mono",monospace;font-size:18px;fill:#101820}
+    .label {font-size:13px;fill:#283341}
+    .alert {font-weight:700;fill:#692A00}
+  </style>
+  <rect width="594" height="250" rx="14" fill="#F3F5F8"/>
+  <g class="head">
+    <text class="head" x="130" y="28">D</text>
+    <text class="head" x="310" y="28">E</text>
+    <text class="head" x="490" y="28">F</text>
+    <text class="head" x="22" y="76">4</text>
+    <text class="head" x="22" y="144">5</text>
+    <text class="head" x="22" y="212">6</text>
+  </g>
+  <g transform="translate(42 39)">
+    <rect width="176" height="64" rx="6" fill="#FFC75C"/>
+    <text class="formula" x="88" y="27">=$B4*D$2</text>
+    <text class="label" x="88" y="48">First formula</text>
+  </g>
+  <g transform="translate(222 39)">
+    <rect width="176" height="64" rx="6" fill="#B7CDE7"/>
+    <text class="formula" x="88" y="27">=$B4*E$2</text>
+    <text class="label" x="88" y="48">Matches left</text>
+  </g>
+  <g transform="translate(402 39)">
+    <rect width="176" height="64" rx="6" fill="#B7CDE7"/>
+    <text class="formula" x="88" y="27">=$B4*F$2</text>
+    <text class="label" x="88" y="48">Matches left</text>
+  </g>
+  <g transform="translate(42 107)">
+    <rect width="176" height="64" rx="6" fill="#D9E5B3"/>
+    <text class="formula" x="88" y="27">=$B5*D$2</text>
+    <text class="label" x="88" y="48">Matches above</text>
+  </g>
+  <g transform="translate(222 107)">
+    <rect width="176" height="64" rx="6" fill="#FFC75C" stroke="#863F05" stroke-width="2"/>
+    <text class="formula" x="88" y="27">=$B5<tspan class="alert">+</tspan>E$2</text>
+    <text class="label alert" x="88" y="48">Changed operator</text>
+  </g>
+  <g transform="translate(402 107)">
+    <rect width="176" height="64" rx="6" fill="#D9E5B3"/>
+    <text class="formula" x="88" y="27">=$B5*F$2</text>
+    <text class="label" x="88" y="48">Matches above</text>
+  </g>
+  <g transform="translate(42 175)">
+    <rect width="176" height="64" rx="6" fill="#D9E5B3"/>
+    <text class="formula" x="88" y="27">=$B6*D$2</text>
+    <text class="label" x="88" y="48">Matches above</text>
+  </g>
+  <g transform="translate(222 175)">
+    <rect width="176" height="64" rx="6" fill="#B7CDE7"/>
+    <text class="formula" x="88" y="27">=$B6*E$2</text>
+    <text class="label" x="88" y="48">Matches left</text>
+  </g>
+  <g transform="translate(402 175)">
+    <rect width="176" height="64" rx="6" fill="#CDC5AA"/>
+    <text class="formula" x="88" y="27">=$B6*F$2</text>
+    <text class="label" x="88" y="48">Matches both</text>
+  </g>
+</svg>
