@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { inspect, loadReferenceValues, selectReference, sheetHighlight, stillSelected, hasTraceChildren } from '../public/build/excel.js';
 import { Navigator } from '../public/build/navigation.js';
+import { TraceOutline, selectionSummary } from '../public/build/rows.js';
 
 function mockExcel() {
   globalThis.Office = {context:{requirements:{isSetSupported:(name,version) =>
@@ -240,4 +241,105 @@ test('ExcelApi 1.13–1.17 can inspect disjoint inputs but only select the first
   assert.equal(mock.active().address,"'Debt'!B3");
   const group=sheetHighlight(await inspect('inputs',{...ref,address:'B4'}),ref,false);
   assert.deepEqual(group,{sheetId:'Debt',sheet:'Debt',address:'B2',count:1,firstOnly:true});
+});
+
+for (const mode of ['inputs','dependents']) test('overlapping '+mode+' from separate cells share a result and restore the opening selection',async()=>{
+  const mock=mockExcel();
+  const source=mock.sheets.get('Debt');
+  mock.cell('Debt','C8',7);
+  for (let i=2;i<=7;i++) mock.cell('Report','B'+i,10*i);
+  const shared=mock.cell('Other','B2',450);
+  const low=mock.cell('Report','B2:B5',20,'',4);
+  const high=mock.cell('Report','B4:B7',40,'',4);
+  const merged=mock.cell('Report','B2:B7',20,'',6);
+  mock[mode].set('Debt!B2',[low,shared]);
+  mock[mode].set('Debt!B3',[high,shared]);
+  source.getRanges('B2,C8,B3').select();
+  const nav=new Navigator(inspect);
+  await nav.refresh(mode);
+  const trace=nav.current;
+  assert.equal(trace.address,'B2,C8,B3');
+  assert.equal(trace.value,'3 cells');
+  assert.equal(trace.total,2);
+  assert.deepEqual(trace.selection,{links:7,sheets:2});
+  assert.equal(selectionSummary(trace,mode),'7 direct '+(mode==='inputs'?'precedents':'dependents')+' · 2 sheets');
+  assert.deepEqual(trace.related.map(r=>[r.sheet,r.label]),[['Report','B2:B7'],['Other','B2']]);
+  assert.equal(trace.related[1].value,'450');
+  const tree=new TraceOutline(trace,mode);
+  const [root,group]=tree.visible(false);
+  assert.equal(root.row.info,'Source');
+  assert.equal(group.row.value,'6 cells');
+  assert.ok(group.expandable);
+  const highlight=sheetHighlight(trace,group.row.ref,true);
+  assert.equal(highlight.address,'B2:B7');
+  await selectReference(highlight);
+  assert.equal(mock.active(),merged);
+  assert.ok(await stillSelected({sheetId:'Report',address:'B4:B7,B2:B5'}));
+  tree.expand(group.row);
+  const leaves=tree.visible(false).slice(2,8).map(entry=>entry.row);
+  await loadReferenceValues(leaves);
+  assert.deepEqual(leaves.map(r=>r.value),['20','30','40','50','60','70']);
+  await nav.jump(leaves[3].ref);
+  assert.equal(mock.active().address,"'Report'!B5");
+  await nav.back();
+  assert.deepEqual(mock.selected().map(r=>r.address),["'Debt'!B2","'Debt'!C8","'Debt'!B3"]);
+  assert.equal(nav.current.selection.links,7);
+});
+
+test('a block source handles zero, one and overlapping rectangular links without filling gaps',async()=>{
+  const mock=mockExcel();
+  const source=mock.cell('Summary','A1:B2',1,'',2,2);
+  source.select();
+  const empty=await inspect('inputs');
+  assert.equal(empty.value,'4 cells');
+  assert.equal(selectionSummary(empty,'inputs'),'No direct precedents');
+  const first=mock.cell('Data','C2',23);
+  mock.inputs.set('Summary!A1:B2',[first]);
+  assert.equal(selectionSummary(await inspect('inputs'),'inputs'),'1 direct precedent');
+  mock.cell('Data','D3',41);
+  mock.inputs.set('Summary!A1:B2',[
+    mock.cell('Data','C2:E4',23,'',3,3), mock.cell('Data','D3:F5',41,'',3,3)
+  ]);
+  const trace=await inspect('inputs');
+  assert.equal(trace.selection.links,14);
+  assert.equal(sheetHighlight(trace,trace,true).address,'C2:E2,C3:F4,D5:F5');
+  assert.equal(sheetHighlight(trace,trace,false).address,'C2:E2');
+  const outline=new TraceOutline(trace,'inputs');
+  outline.toggleAll(false);
+  const leaves=outline.visible(false).filter(e=>e.depth===2).map(e=>e.row.ref.address);
+  assert.equal(leaves.length,14);
+  assert.equal(new Set(leaves).size,14);
+  assert.ok(!leaves.includes('C5') && !leaves.includes('F2'));
+  assert.equal(mock.active(),source);
+});
+
+test('newly split singleton rows read their own values, including a value below the original first cell',async()=>{
+  const mock=mockExcel();
+  mock.cell('Summary','B2:C2',1,'',1,2).select();
+  for (let r=1;r<=3;r++) mock.cell('Report','A'+r,100*r);
+  mock.dependents.set('Summary!B2:C2',[mock.cell('Report','A1:A3',100,'',3),mock.cell('Report','B2',9)]);
+  const trace=await inspect('dependents');
+  assert.deepEqual(trace.related.map(r=>r.label),['A1','A2:B2','A3']);
+  const outline=new TraceOutline(trace,'dependents');
+  const rows=outline.visible(false).slice(1).map(e=>e.row);
+  await loadReferenceValues(rows);
+  assert.deepEqual(rows.map(r=>r.value),['100','2 cells','300']);
+});
+
+test('a result range equal to the source still expands. Repeated single cells remain circular',async()=>{
+  const mock=mockExcel();
+  const source=mock.cell('Debt','B2:B3',25,'',2);
+  source.select();
+  const debt=mock.sheets.get('Debt');
+  mock.dependents.set('Debt!B2:B3',[debt.getRange('B2'),debt.getRange('B3')]);
+  const tree=new TraceOutline(await inspect('dependents'),'dependents');
+  const group=tree.visible(false)[1];
+  assert.ok(group.expandable && !group.circular);
+  tree.expand(group.row);
+  const child=tree.visible(false)[2].row;
+  assert.equal(child.ref.address,'B2');
+  mock.dependents.set('Debt!B2',[debt.getRange('B2')]);
+  tree.attach(await inspect('dependents',child.ref,false),child);
+  const repeated=tree.visible(false)[3];
+  assert.ok(repeated.circular && !repeated.expandable);
 });

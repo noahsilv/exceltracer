@@ -326,9 +326,10 @@ export class ExcelColors {
         }
         if (book.autoSave!==false || book.readOnly!==false || book.protection.protected!==false ||
             sheet.protection.protected!==false) return 'AutoSave or protection · Using Excel selection';
-        // Whole rows/columns can use a clipped local overlay, but never
-        // install workbook-wide formatting, even on a single short row.
+        // Excel or the multi-selection union can spell 6:6 as A6:XFD6.
+        // A whole row fits below the cell budget but must stay local.
         if (areas.some(a=>/^\$?(?:[A-Z]+|\d+):/i.test(a)) ||
+            cells.some(r=>r.columnCount===16_384 || r.rowCount===1_048_576) ||
             cells.reduce((n,r)=>n+r.rowCount*r.columnCount,0)>50_000)
           return 'Large block · Using Excel selection';
         this.batch=batch;

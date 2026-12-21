@@ -1,4 +1,7 @@
-export interface Part { text: string; role?: string; children?: Part[]; start: number; end: number }
+export interface Part {
+  text:string; role?:string; children?:Part[]; start:number; end:number;
+  kind?:'binary'|'unary'|'call'|'group';
+}
 const roles: Record<string,string[]> = {
   IF:['Condition','When true','When false'], SUMIF:['Range','Criteria','Sum range'],
   INDEX:['Reference','Row','Column','Area'], OFFSET:['Reference','Rows','Columns','Height','Width'],
@@ -66,11 +69,10 @@ export function expression(formula: string): Part {
       i += op.length-1;
     }
     if (quote || paren || bracket || braces) return leaf;
-    // A long run of equal-precedence operators used to spend nearly all
-    // its time rescanning prefixes, then lose spans at the recursion cap.
-    // Show the original operands in order with their operators, without
-    // regrouping, evaluating or changing subtraction/division semantics.
-    if (operators.length>=8) {
+    // Retain each run at a single depth, including short ones. Explicit
+    // parentheses, functions and other precedence levels remain children.
+    // The source spans also preserve the exact operator between each pair.
+    if (operators.length>1) {
       const same=operators.every(item=>item.op===operators[0].op);
       const children=[read(lo,operators[0].at,depth+1)];
       for (let i=0;i<operators.length;i++) {
@@ -79,23 +81,23 @@ export function expression(formula: string): Part {
         if (!same) child.role=op;
         children.push(child);
       }
-      return {...leaf,text:same?operators[0].op:'Expression',children};
+      return {...leaf,kind:'binary',text:same?operators[0].op:'Expression',children};
     }
     if (operators.length) {
       const {at,op}=operators[operators.length-1];
-      return {...leaf,text:op,children:[read(lo,at,depth+1),read(at+op.length,hi,depth+1)]};
+      return {...leaf,kind:'binary',text:op,children:[read(lo,at,depth+1),read(at+op.length,hi,depth+1)]};
     }
     if ((raw[0]==='+' || raw[0]==='-') && raw.length>1) {
-      return {...leaf,text:raw[0],children:[read(lo+1,hi,depth+1)]};
+      return {...leaf,kind:'unary',text:raw[0],children:[read(lo+1,hi,depth+1)]};
     }
     const name = formula.slice(lo,open);
     if (open >= lo && close === hi-1 && (!name || /^[\w.]+$/.test(name))) {
-      if (!name) return {...leaf, children:[read(open+1,close,depth+1)]};
+      if (!name) return {...leaf,kind:'group',children:[read(open+1,close,depth+1)]};
       const ends = [...commas,close];
       const children = close === open+1 ? [] : ends.map((end,i) => ({
         ...read(i ? ends[i-1]+1 : open+1,end,depth+1), role:roles[name.toUpperCase()]?.[i] || 'Argument ' + (i+1)
       }));
-      return {...leaf,text:name,children};
+      return {...leaf,kind:'call',text:name,children};
     }
     return leaf;
   }

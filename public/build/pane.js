@@ -5,7 +5,7 @@ import { ExcelColors, localMac } from './tint.js';
 import { checkGrid } from './grid-check.js';
 import { TraceVisibility } from './preview.js';
 import { toggleMap, palette, included, readColors } from './map.js';
-import { TraceOutline } from './rows.js';
+import { TraceOutline, selectionSummary, subtotal } from './rows.js';
 let workbookEdit = 0, outlineEdit = 0;
 const cancelled = () => closing;
 const nav = new Navigator((mode, ref, select) => inspect(mode, ref, select, cancelled), view => view.outline.historySize);
@@ -107,20 +107,54 @@ function useVisiblePane(event) {
     paneDisclosures();
     tintSelection();
 }
+let explicitTree = false;
+function preferOutline() {
+    if (explicitTree || !traceWindow.native || !tree || !outline || nav.mode !== 'inputs' ||
+        nav.canGoBack || selected !== tree)
+        return false;
+    const value = !!outline.loaded(tree)?.structured;
+    if (treeSwitch().checked === value)
+        return false;
+    treeSwitch().checked = value;
+    return true;
+}
+// Use the same row objects as the pane. Only the presentation changes.
+// The cell address stays in Location when Element is a defined name.
+const compactRole = {
+    'Condition': 'Test', 'When true': 'If true', 'When false': 'If false', 'Reference': 'Ref',
+    'Sum range': 'Sum area', 'Lookup value': 'Lookup', 'Lookup array': 'Search in',
+    'Return array': 'Return', 'If missing': 'Missing', 'Match mode': 'Match', 'Search mode': 'Search'
+};
+function nativeFields(entry) {
+    const { row, parent } = entry;
+    const label = row.alias || (row.ref && row.title === row.part?.text ?
+        row.title.slice(row.title.lastIndexOf('!') + 1) : row.title);
+    const info = !parent ? (row.info || (nav.mode === 'inputs' ? 'Result' : 'Source')) :
+        (row.info && (compactRole[row.info] || row.info.replace(/^Argument (\d+)$/, row.alias ? 'Name' : 'Arg $1'))) ||
+            (row.alias ? 'Name' : row.group?.kind === 'sheet' ? 'Sheet' : row.group ? 'Range' : row.ref ? 'Cell' : row.value ? 'Literal' : '');
+    const number = row.summary ? subtotal(row) : undefined;
+    const value = number === undefined ? (row.value || '').trim() : number.toLocaleString();
+    const location = row.group?.kind === 'sheet' && row.title !== 'Links' ? row.group.sheet + '!' + row.title : row.location || '';
+    return [label, info, value, location].map(field => field.slice(0, 1024));
+}
 function syncWindow() {
     if (!traceWindow.ready || closing || !openedAt || movingView)
         return;
     const text = (id) => byId(id).textContent || '';
-    const rows = Array.from(byId('rows').querySelectorAll('tr'), tr => ({
-        cells: Array.from(tr.cells, (cell, i) => (i === 0 ? cell.lastChild?.textContent : cell.textContent)?.slice(0, 1024) || ''),
-        arrow: tr.querySelector('.twisty')?.textContent || '',
-        level: Math.min(4095, Number(tr.getAttribute('aria-level'))),
-        expanded: tr.getAttribute('aria-expanded'),
-        active: tr.getAttribute('aria-current') === 'true',
-        source: tr.classList.contains('source'),
-        group: tr.classList.contains('group'),
-        marked: tr.classList.contains('highlighted')
-    }));
+    const rows = Array.from(byId('rows').querySelectorAll('tr'), (tr, i) => {
+        const entry = flat[pageStart + i];
+        return {
+            operator: traceWindow.native && inTree() ? entry?.row.operator : undefined,
+            cells: traceWindow.native && entry ? nativeFields(entry) : Array.from(tr.cells, (cell, i) => (i === 0 ? cell.lastChild?.textContent : cell.textContent)?.slice(0, 1024) || ''),
+            arrow: tr.querySelector('.twisty')?.textContent || '',
+            level: Math.min(4095, Number(tr.getAttribute('aria-level'))),
+            expanded: tr.getAttribute('aria-expanded'),
+            active: tr.getAttribute('aria-current') === 'true',
+            source: tr.classList.contains('source'),
+            group: tr.classList.contains('group'),
+            marked: tr.classList.contains('highlighted')
+        };
+    });
     const sent = traceWindow.send({
         source: currentBranch()?.root.location?.slice(0, 1024),
         step: text('step'), target: text('target-formula'), status: text('status'), tint: text('tint'),
@@ -218,6 +252,8 @@ async function showWindow() {
         if (ok && traceWindow.ready && !closing) {
             paneShown = true;
             traceWindow.remember(true);
+            if (preferOutline())
+                await render(false);
             await resumeViewColors();
             tintSelection();
         }
@@ -449,7 +485,8 @@ function drawFormula() {
         node.append(formula.slice(from, part.start), mark);
         from = part.end;
     }
-    node.append(formula ? formula.slice(from) : branch?.trace.value || '');
+    const summary = branch && selectionSummary(branch.trace, nav.mode);
+    node.append(formula ? formula.slice(from) : summary || branch?.trace.value || '');
     revealFormula(node);
 }
 function revealFormula(node) {
@@ -699,7 +736,7 @@ async function render(focus, revealChildren = false) {
         tr.setAttribute('aria-selected', String(row === selected));
         if (row === tree)
             tr.classList.add('source');
-        if (row.group)
+        if (row.group || row.summary)
             tr.classList.add('group');
         if (row === tree && action)
             tr.title = 'Double-click to ' + action.toLowerCase();
@@ -726,8 +763,9 @@ async function render(focus, revealChildren = false) {
         twist.ondblclick = e => { if (entry.expandable)
             e.stopPropagation(); };
         const compact = row.ref && row.title.includes('!') && row.title.length > 12;
-        cell.title = !inTree() && row.ref ? row.ref.address : row.title;
-        cell.append(twist, compact ? row.ref.address : cell.title);
+        cell.title = row.alias || (!inTree() && row.ref ? row.ref.address : row.title);
+        const prefix = inTree() && row.operator ? row.operator + ' ' : '';
+        cell.append(twist, prefix + (compact && !row.alias ? row.ref.address : cell.title));
         paintDisclosure(tr, entry);
         for (const field of [row.info, row.value, row.location]) {
             const detail = tr.insertCell();
@@ -777,6 +815,8 @@ async function setTrace(focus = true, prior) {
     tree = outline.root;
     previewed = tree.ref;
     selected = prior?.selected || tree;
+    if (!prior)
+        preferOutline();
     if (!prior && tree.ref) {
         if (nav.current.spill) {
             await visit(tree.ref, async (ref) => {
@@ -796,7 +836,8 @@ async function setTrace(focus = true, prior) {
         lostFocus();
 }
 function showTraceCount() {
-    const refs = currentBranch()?.references || [];
+    const branch = currentBranch();
+    const refs = branch?.references || [];
     const count = refs.length;
     const empty = nav.mode === 'inputs' ? 'No direct precedents' : 'No direct dependents';
     const notice = visibility.active ? visibility.notice : colorNote || visibility.notice ||
@@ -811,6 +852,11 @@ function showTraceCount() {
     const hint = selected === tree && !button('list').hidden ?
         shortcut + ' to ' + button('list').textContent?.toLowerCase() :
         selectedEntry()?.expandable ? '→ expand · ← collapse' : '↑ ↓ preview · Esc return';
+    // The selection summary stays visible above any temporary color notice.
+    if (branch?.trace.selection && count) {
+        byId('status').textContent = hint;
+        return;
+    }
     byId('status').textContent = count ? count + ' direct ' + unit + (count === 1 ? '' : 's') + ' · ' + hint
         : 'Excel found no direct ' + (nav.mode === 'inputs' ? 'precedents' : 'dependents') + ' for this selection.';
 }
@@ -1007,8 +1053,11 @@ async function preview(row) {
                 previewed = grid;
                 return data;
             });
-            if (row.ref && !row.group && (row !== branch.root || !/[,:]/.test(target.address)))
+            if (row.ref && !row.group && (row !== branch.root || !/[,:]/.test(target.address))) {
+                if (row.value !== result.value)
+                    delete row.numeric;
                 row.value = result.value;
+            }
             if (row.ref && !row.group && row !== branch.root && result.formula) {
                 byId('target-formula').textContent = (target.address.includes(':') ? 'First cell: ' : '') + result.formula;
             }
@@ -1090,9 +1139,21 @@ async function toggle(row) {
 async function toggleList() {
     if (!outline || !tree)
         return;
-    if (highlighted || selected !== tree)
+    const folding = inTree() && !highlighted && outline.listAction(true) === 'Collapse all';
+    if (!folding && (highlighted || selected !== tree))
         await preview(tree);
     outline.toggleAll(inTree());
+    if (folding && selected) {
+        // Keep focus on the closest surviving ancestor, including when the
+        // selected operand and its collapsed group are on different pages.
+        const remaining = new Set(outline.visible(true).map(entry => entry.row));
+        const parents = new Map(flat.map(entry => [entry.row, entry.parent]));
+        let target = selected;
+        while (!remaining.has(target) && target !== tree)
+            target = parents.get(target) || tree;
+        if (target !== selected)
+            await preview(target);
+    }
     await render(true, true);
     showTraceCount();
 }
@@ -1502,6 +1563,8 @@ document.addEventListener('keydown', e => {
             dismiss(false);
             return;
         }
+        else if (key === ' ' && !e.repeat && selectedEntry()?.expandable)
+            action = () => toggle(selected);
         else if (key === 'home' || e.key.startsWith('Arrow'))
             action = () => move(e.key);
     }
@@ -1674,6 +1737,7 @@ Office.onReady(async (info) => {
     button('prev-page').onclick = () => void queue(() => preview(flat[Math.max(0, pageStart - pageSize)].row));
     button('next-page').onclick = () => void queue(() => preview(flat[Math.min(flat.length - 1, pageStart + pageSize)].row));
     treeSwitch().onchange = () => void queue(async () => {
+        explicitTree = true;
         if (!tree || !outline)
             return;
         const keep = selected;

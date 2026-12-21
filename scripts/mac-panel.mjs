@@ -1,17 +1,21 @@
 // The browser can push the visible rows to the local Mac panel. The only
-// responses to the browser are fixed action names and numeric row indices.
+// responses are fixed actions, bounded indices and four numeric column widths.
 // Each hidden pane uses a new 128-bit capability for each opening.
 const tokenPattern=/^[a-f0-9]{32}$/;
 const actions=new Set(['check-selection','shortcut-unavailable','pause-tint','resume-tint','inactive','escape','enter','sidebar','trace-inputs','trace-users','map',
   'ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','tree','inputs','dependents',
-  'back','list','highlight','tint','prev-page','next-page','preview','toggle','drill','viewport']);
+  'back','list','highlight','tint','columns','prev-page','next-page','preview','toggle','drill','viewport']);
 const isToken=token=>typeof token==='string' && tokenPattern.test(token);
 const text=(s,limit)=>typeof s==='string' && s.length<=limit;
+const widths=values=>Array.isArray(values) && values.length===4 &&
+  values.every(value=>Number.isInteger(value) && value>=1 && value<=10000);
 function validState(model) {
   return model && Array.isArray(model.rows) && model.rows.length<=100 &&
     model.rows.every(row=>row && Array.isArray(row.cells) && row.cells.length===4 &&
       row.cells.every(v=>text(v,1024)) && Number.isInteger(row.level) && row.level>=1 && row.level<4096 &&
+      (row.operator===undefined || text(row.operator,2)) &&
       text(row.arrow,4) && [null,'true','false'].includes(row.expanded)) &&
+    (model.widths===undefined || widths(model.widths)) &&
     ['inputs','dependents'].includes(model.mode) && Number.isSafeInteger(model.revision) &&
     (model.source===undefined || text(model.source,1024)) &&
     ['step','target','status','tint','list'].every(k=>text(model[k],32768)) &&
@@ -70,6 +74,11 @@ export function createPanelBridge(send,{openWait=4800,pollWait=5000,idle=15000}=
     if (!actions.has(action)) return;
     if (index!==undefined && (!Number.isInteger(index) || index<0 || index>=100 || !Number.isSafeInteger(revision))) return;
     const event={action,repeat:repeat===true};
+    if (action==='columns') {
+      if (!Array.isArray(item.widths) || (item.widths.length && !widths(item.widths)) || index!==undefined) return;
+      event.widths=item.widths;
+      session.events=session.events.filter(e=>e.action!=='columns');
+    }
     if (action==='viewport') {
       if (index===undefined || !Number.isInteger(item.last) || item.last<index || item.last>=100) return;
       event.last=item.last;

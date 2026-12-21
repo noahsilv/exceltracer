@@ -98,7 +98,7 @@ test('whole rows and columns use only the visible local grid, never an entire Ex
   });
   const original=sheet.getRange.bind(sheet);
   sheet.getRange=address=>{
-    const whole=address==='D:D'?[0,3,1048576,1]:address==='6:6'?[5,0,1,16384]:undefined;
+    const whole=address==='D:D'?[0,3,1048576,1]:(address==='6:6' || address==='A6:XFD6')?[5,0,1,16384]:undefined;
     if (!whole) return original(address);
     const [rowIndex,columnIndex,rowCount,columnCount]=whole;
     return {address:"'Details'!"+address,rowIndex,columnIndex,rowCount,columnCount,load(){},
@@ -107,7 +107,7 @@ test('whole rows and columns use only the visible local grid, never an entire Ex
   const colors=new ExcelColors(clear=>void clear());
   t.after(()=>colors.clear());
   colors.enabled=true;
-  for (const [key,rectangle] of [['D:D',[1,4,1048576,4,0]],['6:6',[6,1,6,16384,0]]]) {
+  for (const [key,rectangle] of [['D:D',[1,4,1048576,4,0]],['6:6',[6,1,6,16384,0]],['A6:XFD6',[6,1,6,16384,0]]]) {
     book.selection=key;
     book.autoSave=true;
     assert.equal(await colors.show(ref(key),ref('B2'),'inputs'),'');

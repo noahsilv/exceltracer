@@ -1,5 +1,5 @@
 import { spillBounds } from './preview.js';
-import { sameAreas } from './rows.js';
+import { combineSelection, nameUses, sameAreas, validArea } from './rows.js';
 // The manifest allows ExcelApi 1.13. RangeAreas.select arrived in 1.18.
 export function canSelectAreas() {
     return Office.context.requirements.isSetSupported('ExcelApi', '1.18');
@@ -63,6 +63,46 @@ export async function hasTraceChildren(mode, ref, components) {
         return isMissingRelationship(error) ? false : undefined;
     }
 }
+// Query only names used by the formula, in batches. Worksheet scope wins,
+// including a local constant shadowing a workbook-level range. An inaccessible
+// name must never prevent Excel's direct reference list from opening.
+async function resolveNames(ctx, owner, formula, sync) {
+    const result = [];
+    const uses = [...nameUses(formula)];
+    if (!uses.length || !ctx.workbook.names || !owner.names)
+        return result;
+    for (let i = 0; i < uses.length; i += 64) {
+        const requests = uses.slice(i, i + 64).map(([key, { name, sheet }]) => {
+            const scope = sheet ? ctx.workbook.worksheets.getItem(sheet) : owner;
+            const local = scope.names.getItemOrNullObject(name);
+            const global = sheet ? undefined : ctx.workbook.names.getItemOrNullObject(name);
+            local.load('type');
+            global?.load('type');
+            return { key, local, global };
+        });
+        await sync();
+        const targets = [];
+        for (const { key, local, global } of requests) {
+            const item = local.isNullObject ? global : local;
+            if (!item || item.isNullObject || item.type !== 'Range')
+                continue;
+            const range = item.getRangeOrNullObject();
+            range.load('address,worksheet/id,worksheet/name');
+            targets.push({ key, range });
+        }
+        if (!targets.length)
+            continue;
+        await sync();
+        for (const { key, range } of targets) {
+            if (range.isNullObject)
+                continue;
+            const address = localAddress(range);
+            if (validArea(address))
+                result.push({ key, address, sheet: range.worksheet.name, sheetId: range.worksheet.id });
+        }
+    }
+    return result;
+}
 export async function inspect(mode, target, selectTarget = true, cancelled = () => false) {
     return Excel.run(async (context) => {
         // A large disjoint selection requires a separate query per area. Escape
@@ -106,7 +146,7 @@ export async function inspect(mode, target, selectTarget = true, cancelled = () 
                 links.ranges.load('items/address,items/rowCount,items/columnCount,items/worksheet/id,items/worksheet/name');
                 await sync();
                 for (const area of links.ranges.items)
-                    unique.set(area.address, area);
+                    unique.set(JSON.stringify([area.worksheet.id, area.address]), area);
             }
             catch (error) {
                 if (!isMissingRelationship(error))
@@ -120,7 +160,7 @@ export async function inspect(mode, target, selectTarget = true, cancelled = () 
         const visible = areas.slice(0, 100);
         const previews = visible.map(area => {
             const firstCell = area.getCell(0, 0);
-            firstCell.load('address,text');
+            firstCell.load('address,text,values');
             return firstCell;
         });
         if (previews.length)
@@ -135,9 +175,22 @@ export async function inspect(mode, target, selectTarget = true, cancelled = () 
             const value = preview?.text[0][0] || '';
             return {
                 sheetId: area.worksheet.id, sheet: area.worksheet.name, address, label,
-                value: preview && isBlock ? 'First cell ' + address + ' · ' + value : value
+                value: preview && isBlock ? 'First cell ' + address + ' · ' + value : value,
+                ...(!isBlock && typeof preview?.values?.[0][0] === 'number' ? { numeric: preview.values[0][0] } : {})
             };
         });
+        if (!single)
+            combineSelection(trace);
+        if (mode === 'inputs' && trace.formula && trace.related.length) {
+            try {
+                const names = await resolveNames(context, selection.worksheet, trace.formula, sync);
+                if (names.length)
+                    trace.names = names;
+            }
+            catch {
+                check(); // An optional lookup must not swallow an Escape request.
+            }
+        }
         if (target && selectTarget) {
             selection.worksheet.activate();
             if (sources.length > 1 && canSelectAreas())
@@ -162,11 +215,15 @@ export async function loadReferenceValues(rows) {
             const cells = missing.map(row => {
                 const { sheetId, address } = row.ref;
                 const cell = ctx.workbook.worksheets.getItem(sheetId).getRange(address);
-                cell.load('text');
+                cell.load('text,values');
                 return cell;
             });
             await ctx.sync();
-            cells.forEach((cell, i) => { missing[i].value = cell.text[0][0]; });
+            cells.forEach((cell, i) => {
+                missing[i].value = cell.text[0][0];
+                if (typeof cell.values?.[0][0] === 'number')
+                    missing[i].numeric = cell.values[0][0];
+            });
         });
     }
     catch {

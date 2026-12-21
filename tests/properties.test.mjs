@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fc from 'fast-check';
-import { TraceOutline, sameAreas, validArea } from '../public/build/rows.js';
+import { TraceOutline, combineSelection, sameAreas, validArea } from '../public/build/rows.js';
 import { expression } from '../public/build/expression.js';
 import { mapKind } from '../public/build/map.js';
 import { Navigator } from '../public/build/navigation.js';
@@ -37,14 +37,65 @@ test('Excel area equality follows the union, irrespective of overlaps, ordering 
     const set=squares(a);
     assert.equal(sameAreas(left,right),set.join()===squares(b).join());
     assert.ok(sameAreas(left,a.slice().reverse().map(area).join(',')));
-    if (set.length<=24) {
-      assert.ok(sameAreas(left,set.join(',')));
-      if(set.length>1) {
-        set.splice(Math.floor(set.length/2),1);
-        assert.equal(sameAreas(left,set.join(',')),false);
-      }
+    assert.ok(sameAreas(left,set.join(',')));
+    if(set.length>1) {
+      set.splice(Math.floor(set.length/2),1);
+      assert.equal(sameAreas(left,set.join(',')),false);
     }
   }));
+});
+
+test('multi-cell results contain each linked cell exactly once in both directions',()=>{
+  const rects=fc.array(box,{minLength:1,maxLength:20});
+  check(fc.property(rects,fc.boolean(),(parts,precedents)=>{
+    const input=trace('',parts.map(area),'V1:W1');
+    const expected=squares(parts);
+    combineSelection(input);
+    assert.equal(input.selection.links,expected.length);
+    assert.equal(input.value,'2 cells');
+    const outline=new TraceOutline(input,precedents?'inputs':'dependents');
+    if (outline.listAction(false)==='Expand all') outline.toggleAll(false);
+    const actual=outline.visible(false).slice(1).filter(e=>!e.row.group).map(e=>e.row.ref.address);
+    assert.deepEqual(actual.sort(),expected);
+    const reversed=trace('',parts.map(area).reverse(),'V1:W1');
+    combineSelection(reversed);
+    assert.deepEqual(reversed.related.map(r=>r.label),input.related.map(r=>r.label));
+  }));
+});
+
+test('full-column overlaps and sparse blocks stay compact, and headings count cells',()=>{
+  const full=trace('',['A:A','B:B','A1:B2'],'XFD1:XFD2');
+  combineSelection(full);
+  assert.deepEqual(full.selection,{links:2_097_152,sheets:1});
+  assert.equal(full.related.length,1);
+  assert.equal(full.related[0].label,'A1:B1048576');
+  const outline=new TraceOutline(full,'inputs');
+  const [,group]=outline.visible(false);
+  outline.expand(group.row);
+  assert.ok(outline.visible(false).length<=102);
+  const scattered=trace('',Array.from({length:12},(_,i)=>'B'+(3*i+1)+':B'+(3*i+2)),'A1:A4,A2:A5');
+  combineSelection(scattered);
+  assert.equal(scattered.value,'5 cells');
+  const tree=new TraceOutline(scattered,'dependents');
+  const [,sheet]=tree.visible(false);
+  assert.equal(sheet.row.value,'24 cells');
+  assert.equal(sheet.row.title,'Links');
+  tree.expand(sheet.row);
+  assert.equal(tree.visible(false).length,14);
+});
+
+test('unrecognized links or extreme fragmentation preserve the original Excel ranges',()=>{
+  const unknown=trace('',['A1:B2','Table1[Total]'],'V1:W1');
+  const stripes=Array.from({length:120},(_,i)=>'A'+(2*i+1)+':XFD'+(2*i+1));
+  for (let a=0;a<10;a++) for(let b=0;b<26;b+=2) {
+    const column=letter(a)+letter(b);
+    stripes.push(column+':'+column);
+  }
+  for (const data of [unknown,trace('',stripes,'V1:W1'),trace('=A1+A1',['A1'])]) {
+    const prior=structuredClone(data);
+    combineSelection(data);
+    assert.deepEqual(data,prior);
+  }
 });
 
 test('expanding any small rectangle visits all and only the real cells exactly once',()=>{

@@ -3,15 +3,15 @@ import { MacPanel } from './mac-panel.js';
 // webview receives a bounded, text-only snapshot over a local Mac pipe or the Office dialog API.
 export interface WindowRow {
   cells:string[]; level:number; expanded:string|null; active:boolean;
-  source:boolean; group:boolean; marked:boolean; arrow:string;
+  source:boolean; group:boolean; marked:boolean; arrow:string; operator?:string;
 }
 export interface WindowModel {
   step:string; source?:string; formula:[string,boolean][]; target:string; status:string; tint:string;
-  rows:WindowRow[]; mode:string; tree:boolean; list:string; highlight:boolean;
+  rows:WindowRow[]; mode:string; tree:boolean; list:string; highlight:boolean; widths?:number[];
   backDisabled:boolean; highlightDisabled:boolean; page:number; previous:boolean; next:boolean;
   revision:number;
 }
-export interface WindowAction {action:string; probe?:number; index?:number; last?:number; revision?:number; repeat?:boolean}
+export interface WindowAction {action:string; widths?:number[]; probe?:number; index?:number; last?:number; revision?:number; repeat?:boolean}
 const savedKey='formulaTrace.explorerView';
 const origin=location.origin;
 export function windowSize(width:number,height:number) {
@@ -46,7 +46,13 @@ export class TraceWindow {
   }
   get preferred() {
     if (this.preference!==undefined) return this.preference;
-    try { return localStorage.getItem(savedKey)==='window'; } catch { return false; }
+    // The desktop Mac helper provides a native window. Keep a deliberate
+    // Right pane choice, and don't pop up a browser dialog on other hosts.
+    try {
+      const saved=localStorage.getItem(savedKey);
+      if (saved==='window' || saved==='sidebar') return saved==='window';
+    } catch { /* A private WebView may deny storage. */ }
+    return MacPanel.supported;
   }
   remember(value:boolean) {
     // Other open workbooks can change the preference. Read it afresh on

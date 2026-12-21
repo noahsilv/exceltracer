@@ -1,4 +1,7 @@
 // Test-only Office host. Selecting a cell requires its sheet to be active and blurs the pane.
+// Most fixtures explicitly exercise the right pane. The native first-use
+// test removes this preference before Excel dispatches the first command.
+if (!localStorage.getItem('formulaTrace.explorerView')) localStorage.setItem('formulaTrace.explorerView','sidebar');
 window.commands = {};
 window.active = 'Summary!B2';
 window.activeSheet = 'Summary';
@@ -55,6 +58,16 @@ sample['Repeat!A1']=['=B1+$B$1+B1%','2.01',['Repeat!B1']];
 sample['Repeat!B1']=[1,'1',[]];
 sample['Many links!A1']=[10,'10',[]];
 for(let i=1;i<=103;i++)sample['Many links!B'+i]=['=$A$1','10',['Many links!A1']];
+// Multi-selection with a blank branch, two overlapping ranges and a shared
+// cell on a different worksheet. Both directions have seven unique links.
+for (let i=2;i<=7;i++) sample['Report!B'+i]=[10*i,String(10*i),[]];
+sample['Other!B2']=[450,'450',[]];
+sample['Start!B2']=['=SUM(Report!B2:B5)+Other!B2','590',['Report!B2:B5','Other!B2']];
+sample['Start!B3']=['=SUM(Report!B4:B7)+Other!B2','670',['Report!B4:B7','Other!B2']];
+sample['Start!C8']=['','',[]];
+for (let i=2;i<=7;i++) sample['Totals!D'+i]=i<4 ? ['=Start!B2','590',['Start!B2']] :
+  i>5 ? ['=Start!B3','670',['Start!B3']] : ['=Start!B2+Start!B3','1260',['Start!B2','Start!B3']];
+sample['Cross!D2']=['=Start!B2+Start!B3','1260',['Start!B2','Start!B3']];
 const sparse=[];
 for (const name of ['North Team','South']) {
   for (let i=2;i<=12;i+=2) {
@@ -83,9 +96,15 @@ function formats(key) {
   }};
 }
 
+function definedNames(scope='workbook') {
+  return {getItemOrNullObject(name) {
+    const key=window.namedReferences?.[scope]?.[name];
+    return {load(){}, isNullObject:!key, type:'Range',getRangeOrNullObject:()=>range(key)};
+  }};
+}
 function sheet(id) {
   return {
-    id, name: id, load() {}, protection,
+    id, name: id, names:definedNames(id), load() {}, protection,
     get visibility(){return hiddenSheets.has(id)?'Hidden':'Visible';},
     set visibility(value){if (value==='Hidden') hiddenSheets.add(id);else hiddenSheets.delete(id);},
     autoFilter:{isDataFiltered:false,load(){}},tables:{load(){},items:[]},
@@ -129,7 +148,7 @@ function range(key) {
     hasSpill:key==='Spill!B2' || key==='Spill!C4',
     getSpillParentOrNullObject(){return key==='Spill!C4'?range('Spill!B2'):{isNullObject:true};},
     getSpillingToRangeOrNullObject(){return key==='Spill!B2'?range('Spill!B2:C4'):{isNullObject:true,load(){}};},
-    text: [[value]], formulas: [[formula]], rowCount: rows.at(-1)-rows[0]+1,
+    text: [[value]], values:[[typeof formula==='number'?formula:value]], formulas: [[formula]], rowCount: rows.at(-1)-rows[0]+1,
     columnCount:address.split(':').at(-1).charCodeAt(0)-address.charCodeAt(0)+1,
     left:(address.charCodeAt(0)-65)*50,top:(rows[0]-1)*18+17,width:45,
     height:18*(rows.at(-1)-rows[0]+1),load(){},getCell:()=>range(firstKey),
@@ -175,7 +194,7 @@ window.Office = {
 window.Excel = {
   run: fn => fn({
     workbook: {
-      load(){}, autoSave:window.testAutoSave??false,readOnly:window.testReadOnly??false,protection,
+      names:definedNames(),load(){}, autoSave:window.testAutoSave??false,readOnly:window.testReadOnly??false,protection,
       getSelectedRanges: () => sheet(window.activeSheet).getRanges(window.active.split('!')[1]),
       getActiveCell:()=>range(window.active.split(':')[0]),
       onSelectionChanged:{add(fn){ onSelection=fn; }},

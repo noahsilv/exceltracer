@@ -36,12 +36,15 @@ export class TraceWindow {
     get preferred() {
         if (this.preference !== undefined)
             return this.preference;
+        // The desktop Mac helper provides a native window. Keep a deliberate
+        // Right pane choice, and don't pop up a browser dialog on other hosts.
         try {
-            return localStorage.getItem(savedKey) === 'window';
+            const saved = localStorage.getItem(savedKey);
+            if (saved === 'window' || saved === 'sidebar')
+                return saved === 'window';
         }
-        catch {
-            return false;
-        }
+        catch { /* A private WebView may deny storage. */ }
+        return MacPanel.supported;
     }
     remember(value) {
         // Other open workbooks can change the preference. Read it afresh on

@@ -4,6 +4,46 @@ The synthetic workbook was tested in Microsoft Excel for Mac 16.115.3. After cho
 
 ## Evidence and release checks
 
+### 1.0.5 multi-cell preview
+
+The synthetic Office host starts at `Start!B2,C8,B3`. Its two formulas use overlapping ranges on Report and share `Other!B2`. The two directions each have seven unique links on two sheets. The browser regression checks the footer, cell counts, expansion, movement, worksheet highlight and return to the original disjoint selection. `tests/properties.test.mjs` also compares random rectangles with a set of individual addresses. Set `FT_PROPERTY_RUNS=50000` for an extended run.
+
+For desktop acceptance, use a disposable workbook with sheets Start, Report, Other, Totals and Cross. Keep C8 blank. Put the numbers 20 through 70 in steps of 10 in Report B2:B7 and 450 in Other B2.
+
+| Enter in | Formula |
+| --- | --- |
+| Start B2 | `=SUM(Report!B2:B5)+Other!B2` |
+| Start B3 | `=SUM(Report!B4:B7)+Other!B2` |
+| Totals D2 and D3 | `=Start!B2` |
+| Totals D4 and D5, Cross D2 | `=Start!B2+Start!B3` |
+| Totals D6 and D7 | `=Start!B3` |
+
+Select B2, C8 and B3 on Start. **Control+Q** should list Report B2:B7 once and Other B2 once. **Control+Shift+Q** should list Totals D2:D7 once and Cross D2 once. Expand each six-cell result and check its individual values. Verify **H** on each sheet, then press **Esc** and check all three source cells. Also try the contiguous block B2:B3. Repeat in the right pane and floating window, in light and dark mode. Confirm that only the selected row takes the accent border and the table retains its previous height.
+
+### Floating outline development preview
+
+Run `npm test`, then `npm run test:browser`. The browser suite exercises the production loopback bridge and both ends of the trace with a simulated Office host. Set `FT_BROWSER_STRESS=1` for 128 window layouts per engine. Set `TRACE_VISUAL_DIR` to a private scratch directory to capture synthetic examples in both appearances.
+
+For desktop Excel, run `python3 tests/make-outline-fixture.py`. Open only the new file printed by the script. Use **Control+Q** on the following cells and **Escape** after each check.
+
+| Source in the disposable workbook | Expected result |
+| --- | --- |
+| Summary B2 | 80. Folding the 1,600 subtotal hides just B5 and C9. FX and Scale stay visible. |
+| Summary B3 | 100. The location ends in F12. The footer contains the complete cross-sheet formula. |
+| Summary B4 | 192. The 640 product is a child of the 1,920 sum. |
+| Summary B5 | 6. Volumes selects Inputs D5 through D7, including the shaded middle cell. |
+| Summary B6 | 5. The sheet-local name LocalRate points to Ops E9. |
+| Summary B8 and Debt Model B8 | The same IF expression evaluates to 6 and 12. Both FX occurrences point to Inputs F4 on Summary and to Debt Model F4 on Debt Model. |
+| Summary B2 with **Control+Shift+Q** | B7 is a dependent. |
+
+After closing the trace, save and close the disposable copy. Run the same script with the file path as its only argument to check the eight formulas, five defined names, original fills and absence of preview rules. A browser run alone does not verify desktop Excel.
+
+**Desktop check on 21 December 2026.** The local preview passed the cases above in Excel for Mac in dark mode with AutoSave off. The first **Right** key reached the sum without resizing Element. Folding the group moved focus back from its selected operand. Location resized by dragging and by double-clicking, retained its width across traces and returned to the default with **Option**-double-click. Each of the two FX rows jumped to the correct cell and marked its own occurrence in the formula. The saved sample passed the file check.
+
+**Keyboard limit.** Escape sent to the floating window returned to the source, including after a worksheet click. With Excel targeted directly, Down moved B5 to B6 and automated Escape left B6 selected in both the preview and 1.0.4. **Control+Option+B** on 1.0.4 returned to B2. These app-directed events leave the physical post-click Escape shortcut unverified.
+
+**Separate browser checks.** WebKit and Chrome each passed 128 layout cases with a simulated Office host. Both appearances, all four column dividers and 8,192-character formulas were covered. The before and after images show the web content below the native toolbar. Light mode in desktop Excel and live cloud synchronization were outside this check.
+
 ### 1.0.4 taller floating window
 
 [Compare the two windows](README.md#floating-window) on the same synthetic formula. A uses the 1.0.1 renderer. B uses the corrected 1.0.4 renderer. Both came from signed packages. The comparison shows only the content below the toolbar. The AppKit test measured the entire window at 464 × 302 points, down from 580 in width and up from 232 in height. The reference list uses 12 px system text and the formula uses 11.5 px monospaced text.

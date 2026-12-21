@@ -10,14 +10,14 @@ import { pathToFileURL } from 'node:url';
 // Exercise the real loopback route, compiled pane and isolated child renderer.
 // The native side is simulated here. AppKit position and the embedded WebView
 // are checked separately by the Mac build. All addresses below are synthetic.
-export async function testMacPanel(browser,host,resources=resolve('.')) {
+export async function testMacPanel(browser,host,resources=resolve('.'),scenario) {
   const resource=file=>pathToFileURL(join(resources,file));
   const publicText=file=>readFile(resource('public/'+file),'utf8');
   const {createPanelBridge}=await import(resource('scripts/mac-panel.mjs'));
   const {launcherOverlay}=await import(resource('scripts/mac-direct.mjs'));
   const {createPaneServer}=await import(resource('scripts/pane-server.mjs'));
   const {default:issuer}=await import(resource('portable/certificate.cjs'));
-  const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:345,height:625}});
+  const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:345,height:625},deviceScaleFactor:scenario?2:1});
   const pane=await context.newPage();
   const errors=[],opens=[],messages=[];
   const notifications=new EventEmitter();
@@ -104,7 +104,7 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
   await once(server,'listening');
   async function active(target) {
     await pane.waitForFunction(key=>window.active===key,target,{timeout:5000});
-    await child.waitForFunction(key=>document.querySelector('#rows tr[aria-current=true] td:nth-child(3)')?.textContent===key,target,{timeout:5000});
+    await child.waitForFunction(key=>document.querySelector('#rows tr[aria-current=true] td:nth-child(4)')?.textContent===key,target,{timeout:5000});
   }
   async function opened() {
     await pane.waitForFunction(()=>!window.visible && localStorage.getItem('formulaTrace.explorerView')==='window',undefined,{timeout:6500});
@@ -114,6 +114,17 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
     assert.equal(await child.evaluate(()=>typeof window.Office),'undefined');
   }
   try {
+    if (scenario) {
+      const action=action=>relay.input({token,value:JSON.stringify({action})});
+      const childView=async()=>{
+        await observe(()=>!!child,'native window');
+        await pending;
+        return child;
+      };
+      await scenario({pane,childView,action,ruleCount,markup,context,url:'https://localhost:'+server.address().port+'/index.html'});
+      assert.deepEqual(errors,[]);
+      return;
+    }
     await testPanelDensity(context,markup);
     await pane.goto('https://localhost:'+server.address().port+'/index.html');
     await pane.waitForFunction(()=>window.commands?.TraceInputs && document.querySelectorAll('#rows tr').length===3);
@@ -298,9 +309,9 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
     await gridCheck();
     await child.keyboard.press('Control+Shift+q');
     await child.waitForFunction(()=>document.querySelector('#dependents').getAttribute('aria-pressed')==='true');
-    assert.deepEqual(await child.locator('#rows tr td:nth-child(3)').allTextContents(),
+    assert.deepEqual(await child.locator('#rows tr td:nth-child(4)').allTextContents(),
       ['Summary!B2','Cash Flow!B7','Debt!B7']);
-    assert.deepEqual(await child.locator('#rows tr td:last-child').allTextContents(),['1.50x','0.50x','Pass']);
+    assert.deepEqual(await child.locator('#rows tr td:nth-child(3)').allTextContents(),['1.50x','0.50x','Pass']);
     await child.keyboard.press('ArrowDown');
     await active('Cash Flow!B7');
     await control(true);
@@ -527,7 +538,7 @@ export async function testMacPanel(browser,host,resources=resolve('.')) {
       } finally { gate.resolve(); }
       await pane.evaluate(()=>window.firstAction);
       await opened();
-      await child.waitForFunction(location=>document.querySelector('#rows tr:last-child td:nth-child(3)')?.textContent===location,expected,{timeout:4500});
+      await child.waitForFunction(location=>document.querySelector('#rows tr:last-child td:nth-child(4)')?.textContent===location,expected,{timeout:4500});
       await control(true);
       await ruleCount(1);
       assert.deepEqual(await pane.evaluate(()=>colorRules.map(r=>[r.key,r.custom.format.fill.color])),

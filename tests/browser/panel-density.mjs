@@ -78,7 +78,7 @@ export async function testPanelDensity(context,markup) {
               const text=rect(range);
               return text.left>=rect(cell).left-.5 && text.right<=rect(cell).right+.5;
             };
-            let readable=true;
+            let readable=true,clipped;
             for (const tree of [false,true]) for (const address of ['XFD1048576','WWM1048576']) {
               deep.cells=[address,'Ref','(9,043.20)','Forecast cash flow (North East)!'+address];
               model.tree=tree;
@@ -89,14 +89,17 @@ export async function testPanelDensity(context,markup) {
               const row=rect(cells[0]);
               // A text Range can report a clipped width when CSS ellipsizes.
               readable &&= label.scrollWidth<=label.clientWidth && fits(cells[0],label.lastChild) &&
-                fits(cells[2],cells[2].firstChild.lastChild) && fits(cells[3],cells[3].lastChild) &&
+                fits(cells[3],cells[3].firstChild.lastChild) && fits(cells[2],cells[2].lastChild) &&
                 arrow.top>=row.top-.5 && arrow.bottom<=row.bottom+.5;
+              if (!readable && !clipped) clipped={address,width:label.clientWidth,needs:label.scrollWidth,
+                element:fits(cells[0],label.lastChild),location:fits(cells[3],cells[3].firstChild.lastChild),
+                value:fits(cells[2],cells[2].lastChild),bounds:[arrow.top-row.top,row.bottom-arrow.bottom]};
             }
             // Exercise the live footer after expanding enough ranges to
             // paginate. A tooltip is not a visible reminder to close before saving.
             model.list='Expand all';
             draw(0);
-            const steady=Math.abs(rect($('#scroll')).top-area.top)<=.75;
+            const steady=Math.abs(rect($('#scroll')).bottom-area.bottom)<=.75 && rect($('.summary')).top>=area.bottom-.5;
             model.list='Collapse all';
             const save='Temporary colors · Close before saving';
             const notices=[save,'Hidden cells shown · Close trace before saving',
@@ -123,7 +126,7 @@ export async function testPanelDensity(context,markup) {
             model.target=target;
             model.tree=false;
             draw(0);
-            return {capacity,worst,hidden,rowHeight,readable,footer,font:getComputedStyle($('#rows td')).fontSize,
+            return {capacity,worst,hidden,rowHeight,readable,clipped,footer,font:getComputedStyle($('#rows td')).fontSize,
               controls:rect($('#close')).bottom<=innerHeight+1 && document.documentElement.scrollWidth<=innerWidth,
               formula:$('#formula').textContent===source && $('#target-formula').textContent===target};
           },{source,target});

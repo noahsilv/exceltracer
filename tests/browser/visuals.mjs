@@ -51,7 +51,7 @@ export async function verifyVisuals(view,kind,stage) {
         const index=heads.findIndex(e=>e.textContent==='Value');
         const cells=Array.from(document.querySelectorAll('#rows tr'),r=>r.cells[index]);
         const values=cells.filter(e=>e.textContent && e.clientWidth>=e.scrollWidth);
-        const edges=[heads[index],...values].map(e=>text(e).right);
+        const edges=[heads[index].firstChild,...values].map(e=>text(e).right);
         const drifts=values.map(e=>Math.abs(middle(rect(e))-middle(text(e))));
         const rowDrifts=values.map(e=>{
           const r=e.parentElement;
@@ -139,7 +139,7 @@ export async function checkNumbers(pane,getView,kind) {
   await pane.waitForFunction(()=>document.querySelector('#status').textContent.includes('No direct precedents for Summary!C2.'));
   await checkDisclosure(view,['true','false',null,null,null,null]);
   assert.equal(await pane.evaluate(()=>window.active),'Summary!C2');
-  const value=kind==='panel'?'td:last-child':'td:nth-child(3)';
+  const value='td:nth-child(3)';
   assert.deepEqual(await view.locator('#rows tr '+value).allTextContents(),
     ['1,239.88','0.50','12.50%','(12.00)','1,250.25','1.00']);
   await verifyVisuals(view,kind,'numbers');

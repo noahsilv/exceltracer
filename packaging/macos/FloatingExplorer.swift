@@ -656,10 +656,15 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
         let model = #"{"revision":1,"rows":[{"cells":["B2","","1.50x","Summary!B2"],"level":1,"expanded":"true","arrow":"▾","active":true,"source":true}],"mode":"inputs","source":"Summary!B2","step":"Exploring Summary!B2","status":"Test","formula":[["=<safe>",true]],"tint":"","target":"","tree":false,"backDisabled":true,"list":"Collapse all"}"#
         var passed:Bool?
         view.callAsyncJavaScript("""
+            // AppKit may assign the WebView its first tab stop before
+            // the Excel model arrives. A splitter must never take it.
+            const initial=document.querySelector('[tabindex="0"]')
+            if (!initial?.matches('table[role=treegrid]')) return false
             const flags=window.traceReceive(payload)
+            if (document.activeElement?.matches('.divider')) return false
             const compact=flags?.dependents===false && flags.back===false &&
-              document.querySelector('#rows tr[aria-current=true] td:nth-child(3)')?.textContent === 'Summary!B2' &&
-              document.querySelector('#rows tr[aria-current=true] td:last-child')?.textContent === '1.50x' &&
+              document.querySelector('#rows tr[aria-current=true] td:nth-child(4)')?.textContent === 'Summary!B2' &&
+              document.querySelector('#rows tr[aria-current=true] td:nth-child(3)')?.textContent === '1.50x' &&
               document.querySelector('#step')?.textContent === 'Summary!B2' &&
               !document.querySelector('nav').offsetHeight && document.querySelector('#keep').offsetHeight>0 &&
               document.querySelector('footer').getBoundingClientRect().bottom<=innerHeight &&
@@ -683,13 +688,13 @@ final class FloatingExplorer: NSObject, WKScriptMessageHandler, WKNavigationDele
               text.selectNodeContents(el)
               return text.getBoundingClientRect()
             }
-            const edge=bounds(document.querySelector('thead th:last-child')).right
+            const edge=bounds(document.querySelector('thead th:nth-child(3)').firstChild).right
             for(const [i,r] of [...document.querySelectorAll('#rows tr')].entries()) {
               if (r.querySelector('.twisty').textContent!==(i===1?'▸':'') ||
                   r.hasAttribute('aria-expanded')!==(i===1)) return false
               const label=r.cells[0].querySelector('.reference > :last-child')
               if (!label || label.textContent!=='C'+(i+1) || label.scrollWidth>label.clientWidth) return false
-              const address=bounds(label), value=bounds(r.cells[3])
+              const address=bounds(label), value=bounds(r.cells[2])
               if (Math.abs(value.right-edge)>.5 || Math.abs(address.top-value.top)>.5) return false
             }
             const sheet="Forecast cash flow (North East)"

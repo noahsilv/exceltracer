@@ -67,7 +67,9 @@ test('a long formula keeps every original reference span and no duplicate fallba
   const refs=list.loaded(list.root).references;
   assert.equal(refs.length,names.length);
   assert.deepEqual(refs.map(({part})=>formula.slice(part.start,part.end)),names);
-  assert.equal(list.visible(true).length,names.length+2);
+  assert.equal(list.visible(true).length,names.length+1);
+  assert.deepEqual(list.visible(true).slice(1).map(e=>e.row.ref.address),names);
+  assert.ok(list.visible(true).slice(2).every(e=>e.depth===1 && e.row.operator==='+'));
   const cells=names.map(label=>({sheet:'Debt',sheetId:'s',address:label,label,value:label})).reverse();
   const individual=new TraceOutline({...trace,related:cells,total:cells.length},'inputs');
   assert.deepEqual(individual.loaded(individual.root).references.map(ref=>ref.value),names);
@@ -156,12 +158,15 @@ test('expression components and direct references keep their own formulas and pa
     related:[ref('D1')],total:1,value:'1'},b);
   assert.deepEqual(outline.visible(false).map(e=>e.row.title),['E1','B1','D1','C1']);
   const expression=outline.visible(true);
-  assert.deepEqual(expression.map(e=>e.row.title),['E1','+','B1','*','D1','2','C1']);
+  assert.deepEqual(expression.map(e=>e.row.title),['E1','B1','D1','2','C1']);
+  assert.equal(expression[2].parent,b);
+  assert.equal(expression[2].branch,branch);
   assert.equal(expression[3].parent,b);
-  assert.equal(expression[4].branch,branch);
-  assert.equal(expression[4].parent,expression[3].row);
-  outline.collapse(expression[3].row);
-  assert.deepEqual(outline.visible(true).map(e=>e.row.title),['E1','+','B1','*','C1']);
+  assert.equal(expression[3].row.operator,'*');
+  assert.equal(expression[4].row.operator,'+');
+  outline.collapse(b);
+  assert.deepEqual(outline.visible(true).map(e=>e.row.title),['E1','B1','C1']);
+  outline.expand(b);
   assert.deepEqual(outline.visible(false).map(e=>e.row.title),['E1','B1','D1','C1']);
 });
 

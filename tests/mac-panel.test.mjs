@@ -69,6 +69,22 @@ test('native panel rejects cross-origin, malformed, stale and competing sessions
   assert.equal((await request('events')).status,410);
 });
 
+test('column widths are four bounded numbers and carry no workbook text',async t=>{
+  const {input,request,open}=fixture(t);
+  await open();
+  for (const widths of [[2],['2',2,2,2],[1,2,3,0],[NaN,1,1,2],[1.5,3,4,5],[1,2,3,10001]]) {
+    input('columns',{widths});
+    assert.equal((await request('state',{model:{...example,widths}})).status,400);
+  }
+  input('ArrowDown');
+  assert.deepEqual(JSON.parse((await request('events')).value),[{action:'ArrowDown',repeat:false}]);
+  const widths=[3650,1200,1800,3350];
+  input('columns',{widths,ignored:'sheet name'});
+  assert.deepEqual(JSON.parse((await request('events')).value),[{action:'columns',repeat:false,widths}]);
+  input('columns',{widths:[]});
+  assert.deepEqual(JSON.parse((await request('events')).value),[{action:'columns',repeat:false,widths:[]}]);
+});
+
 test('viewport messages are bounded and coalesced without dropping navigation',async t=>{
   const {request,input,open}=fixture(t);
   await open();

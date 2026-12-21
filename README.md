@@ -6,6 +6,8 @@ Select a cell and press **Control+Q** to see which cells feed it. Press **Contro
 
 Apple notarized this Developer ID–signed installer. It installs only in your home Applications folder (`~/Applications`) and requires no administrator account. [Release notes](https://github.com/noahsilv/exceltracer/releases/tag/v1.0.4) · [Checksum](https://github.com/noahsilv/exceltracer/releases/download/v1.0.4/Formula-Trace-1.0.4.pkg.sha256)
 
+**1.0.5 source preview** · The [floating window](#floating-window) opens by default on Mac, with resizable columns, a selectable formula below the list and a plain background. [Select several cells](#trace-several-cells-at-once) to trace their direct links without counting an overlap twice. The signed download above remains 1.0.4 while the new package is being verified.
+
 **New in 1.0.4** — The taller floating window shows six complete rows for the long example below, up from two. [Compare both layouts](#floating-window). Switching to the right pane also brings a covered reference back into view.
 
 **Formula Map** — Press **Control+Shift+M** to [check copied formulas](#formula-map). Filter the map to show just the formulas that differ from their neighbors.
@@ -97,13 +99,20 @@ Closing Settings or hiding the icon keeps the helper running. Reopen Formula Tra
 
 ## Floating window
 
-Choose **Right pane** (the default) or **Floating window** under **Open traces in**. Both views share the current trace, selected row and expanded branches. Both shortcuts remember the last view where Excel allows local storage.
+Choose **Right pane** or **Floating window** under **Open traces in**. Both views share the current trace, selected row and expanded branches. Both shortcuts remember the last view where Excel allows local storage. The published 1.0.4 installer starts in the right pane.
+
+**1.0.5 preview** · The Mac helper opens a floating window on first use. An explicit right-pane choice still wins. Other Excel hosts keep their existing default.
+
+- **Element** shows nested calculations in formula order. Click the chevron, or use **Right**, **Left** and **Space**. Collapsing a group keeps its summary visible. Selecting an operand marks its occurrence in the formula below the list. Drag across that formula to select and copy it.
+- **Info** gives the role of a row. **Value** shows Excel’s displayed value. Simple groups can show exact integer subtotals. Other intermediate results stay blank when the add-in can’t calculate them reliably.
+- **Location** shows the worksheet and address. A range name gets a location when Excel confirms both the target and its relationship to the current formula. A name defined on the current sheet takes precedence over a workbook name. Repeated uses have separate rows in the formula tree, even when they point to the same cell. Hover over a shortened label for its full text.
+- Drag the right edge of a column header to resize. Double-click a header to fit the visible values. **Option**-double-click resets the widths. To resize from the keyboard, tab to a divider, press **Left** or **Right**, use **Return** to fit or **Home** to reset. Excel remembers the relative widths locally when storage is available.
 
 Switching to **Right pane** reduces the visible grid. On desktop Excel with scrolling support, Formula Trace checks that the same cell or range is still selected. It brings the first block or spill into view when it fits, or keeps the first cell visible for a larger area. A worksheet selection you made manually stays in place.
 
 The Mac window opens at the upper right of Excel to leave the left side of the sheet visible. The default window measures about 464 × 302 points including the toolbar, 20% narrower and 30% taller than the original. Drag the title bar to move it, or resize the window. Use the toolbar’s direction picker to switch between **Precedents** and **Dependents**. On Macs where the controls would spill into the overflow menu, the window can hide its title to keep the controls visible. The ellipsis menu offers **Back**, **Highlight refs**, **Formula tree** and **Close and return**.
 
-The list uses 12 px system text, one pixel smaller than before. In the Mac WebKit comparison it fits eight rows for a short formula, six for the example below, and four when both the source and selected formula are very long. Counts include the source and any group headers. The two formula areas scroll separately. Expanding or collapsing groups keeps the source formula in place. Deeply nested references use less indentation when the address needs the space.
+Faint vertical dividers separate the four columns. Only the active row has a rounded outline in your Mac accent color. The list uses 12 px system text. In the Mac WebKit comparison it fits eight rows for a short formula, six for the example below, and four when both the source and selected formula are very long. Counts include the source and any group headers. The two formula areas scroll separately. Expanding or collapsing groups keeps the source formula in place. Deeply nested references use less indentation when the address needs the space.
 
 Both images show the same formula at the same scale. The dimensions below refer to the area beneath the native toolbar.
 
@@ -121,6 +130,14 @@ When the native panel is unavailable, supported clients use the [Office dialog](
 ### Right pane and long formulas
 
 Open **Home → Explore Formula**. If the floating window appears, click its sidebar icon and choose **Right pane**. Hover over clipped addresses and values to read them in full. The source formula, the selected reference’s formula and the reference list each scroll independently. Long formulas expand to several lines before scrolling. Moving through the trace reveals the selected term when Excel’s links can be matched. **Formula tree** shows operators, repeated terms and individual arguments.
+
+## Trace several cells at once
+
+These counts and grouping rules apply to the 1.0.5 preview. Select a rectangle or Command-click separate areas on the same sheet. Press **Control+Q** for direct precedents or **Control+Shift+Q** for direct dependents. The Source row shows the size of your selection. The footer counts distinct linked cells across worksheets. A selected cell with no links still belongs to the selection that **Esc** restores.
+
+Adjacent results share a row when they form a rectangle. For example, `B2:B5` and `B4:B7` on one worksheet appear as `B2:B7` with six cells. Press **Right** to browse them. The same address on another worksheet counts separately. Gaps stay out of the results. **H** selects links on one worksheet at a time.
+
+If Excel supplies an unrecognized address or the results would split into too many pieces, the explorer keeps Excel’s original areas and omits the distinct count. On Excel versions before ExcelApi 1.18, only the first area can be reselected. A single formula keeps its original order and repeated terms.
 
 ## Exploring long lists
 

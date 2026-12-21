@@ -1,4 +1,8 @@
-# Formula Trace 1.0.4 for Mac
+# Formula Trace 1.0.5 for Mac
+
+## Changes in the 1.0.5 source preview
+
+The native floating window is the initial Mac view. A saved choice of the right pane takes priority. The WebView keeps the worksheet data in memory and sends only four relative column widths to persist a new layout. Both trace directions combine overlapping ranges per worksheet before showing a cell count. If combining them would require excessive fragmentation, the trace retains the original Excel areas. Whole rows and columns use the selection or local colors even when expressed as an explicit rectangle.
 
 ## Why the helper remains local
 

@@ -1,5 +1,19 @@
 // The packaged panel accepts a bounded view of the trace and returns keyboard
 // and row actions. It never receives a workbook handle, address bar or cookies.
+const columnKey = 'formulaTrace.columnWidths';
+function validWidths(values) {
+    return Array.isArray(values) && values.length === 4 &&
+        values.every(value => Number.isInteger(value) && value >= 1 && value <= 10000);
+}
+function readWidths() {
+    try {
+        const values = JSON.parse(localStorage.getItem(columnKey) || 'null');
+        if (validWidths(values))
+            return values;
+    }
+    catch { /* The defaults also work without storage. */ }
+    return undefined;
+}
 export class MacPanel {
     static get supported() {
         return location.protocol === 'https:' && location.hostname === 'localhost' &&
@@ -8,6 +22,7 @@ export class MacPanel {
     constructor(action, lost) {
         this.action = action;
         this.lost = lost;
+        this.widths = readWidths();
         this.token = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
         this.alive = true;
         this.sending = false;
@@ -62,7 +77,21 @@ export class MacPanel {
                 for (const item of actions) {
                     if (!this.alive)
                         return;
-                    if (item && typeof item.action === 'string')
+                    if (item?.action === 'columns') {
+                        // These are relative widths only. The WebView and the host do
+                        // not persist any cell, address or formula to remember layout.
+                        if (!Array.isArray(item.widths) || (item.widths.length && !validWidths(item.widths)))
+                            continue;
+                        this.widths = item.widths.length ? item.widths : undefined;
+                        try {
+                            if (this.widths)
+                                localStorage.setItem(columnKey, JSON.stringify(this.widths));
+                            else
+                                localStorage.removeItem(columnKey);
+                        }
+                        catch { /* Keep the widths in the current window. */ }
+                    }
+                    else if (item && typeof item.action === 'string')
                         this.action(item);
                 }
             }
@@ -81,7 +110,7 @@ export class MacPanel {
     send(model) {
         if (!this.alive)
             return false;
-        this.next = model;
+        this.next = { ...model, widths: this.widths };
         if (!this.sending)
             void this.drain();
         return true;

@@ -10,6 +10,7 @@ import { testLongFormula } from './long-formula.mjs';
 import {verifyVisuals,checkDisclosure,checkNumbers,checkPreviewVisuals} from './visuals.mjs';
 import {testWindow} from './dialog.mjs';
 import {testMacPanel} from './panel.mjs';
+import {testOutline} from './outline.mjs';
 import { chromium, webkit } from 'playwright';
 import issuer from '../../portable/certificate.cjs';
 import { createPaneServer } from '../../scripts/pane-server.mjs';
@@ -760,6 +761,39 @@ try {
   await page.keyboard.press('Escape');
   await closedAt('Many links!A1');
 
+  // The shortcuts combine areas. H stays on one sheet and Escape must
+  // restore even the source without links, in its original position.
+  for (const users of [false,true]) {
+    const source='Start!B2,C8,B3',prefix=users?'Totals!D':'Report!B';
+    const range=prefix+'2:'+prefix.at(-1)+'7';
+    const single=users?'Cross!D2':'Other!B2';
+    await page.evaluate(({users,source})=>{
+      manualSelection(source);
+      return users ? commands.TraceUsers() : commands.TraceInputs();
+    },{users,source});
+    assert.deepEqual(await locations(),[source,range,single]);
+    assert.equal(await page.locator('#formula').textContent(),'7 direct '+(users?'dependents':'precedents')+' · 2 sheets');
+    assert.deepEqual(await page.locator('#rows tr td:nth-child(3)').allTextContents(),
+      ['3 cells','6 cells',users?'1260':'450']);
+    await step('ArrowDown',range);
+    await page.keyboard.press('ArrowRight');
+    await rowCount(9);
+    assert.deepEqual((await locations()).slice(2,8),Array.from({length:6},(_,i)=>prefix+(i+2)));
+    await step('ArrowDown',prefix+'2');
+    await step('ArrowDown',prefix+'3');
+    await step('ArrowUp',prefix+'2');
+    await step('ArrowLeft',range);
+    await page.keyboard.press('ArrowLeft');
+    await rowCount(3);
+    await step('ArrowDown',single);
+    await page.keyboard.press('h');
+    await page.waitForFunction(()=>document.querySelector('#highlight').getAttribute('aria-pressed')==='true');
+    assert.equal(await page.evaluate(()=>window.active),single);
+    assert.equal(await page.locator('#rows .highlighted').count(),1);
+    await page.keyboard.press('Escape');
+    await closedAt(source);
+  }
+
   // A real grid move takes priority over the previous list, even in the same direction.
   await page.evaluate(()=>{manualSelection('Group demo!A1');return commands.TraceInputs();});
   await page.evaluate(()=>{manualSelection('Group demo!A2');return commands.TraceInputs();});
@@ -898,11 +932,11 @@ try {
   await page.locator('#rows tr').nth(1).locator('.twisty').click();
   await page.waitForFunction(()=>document.querySelectorAll('#rows tr').length===5 && window.active==='Cash Flow!B4');
   await page.locator('#expression-view').check();
-  await page.waitForFunction(()=>document.querySelectorAll('#rows tr').length===7 && document.activeElement?.matches('#rows tr'));
+  await page.waitForFunction(()=>document.querySelector('#scroll').dataset.tree==='true' &&
+    document.querySelectorAll('#rows tr').length===5 && document.activeElement?.matches('#rows tr'));
   assert.equal(await page.locator('#formula').textContent(),'=B2-B3');
-  await page.keyboard.press('ArrowRight');
-  await page.waitForFunction(()=>document.querySelector('#step').textContent==='Component · -');
-  await step('ArrowDown','Cash Flow!B2');
+  await step('ArrowRight','Cash Flow!B2');
+  assert.equal(await page.locator('#formula mark').textContent(),'B2');
   await page.locator('#expression-view').uncheck();
   await page.waitForFunction(()=>document.querySelectorAll('#rows tr').length===5 && document.activeElement?.matches('#rows tr'));
   await step('ArrowUp','Cash Flow!B4');
@@ -1162,7 +1196,9 @@ try {
   console.log('Browser trace passed with simulated Office selection and real pane keyboard events.');
   await testMap(browser,'https://localhost:'+server.port,host);
   await testWindow(browser,'https://localhost:'+server.port,host);
-  await testMacPanel(browser,host,process.argv[2]==='--packaged'?process.argv[3]:undefined);
+  const resources=process.argv[2]==='--packaged'?process.argv[3]:undefined;
+  await testMacPanel(browser,host,resources);
+  await testOutline(browser,resources);
   if (process.env.FT_BROWSER_MEMORY==='1') {
     await browser.close();
     browser=undefined;

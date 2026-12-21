@@ -92,7 +92,7 @@ export async function testLongFormula(pane,getView,kind,nativeAction) {
       const row=list.querySelectorAll('tbody tr')[50];
       list.scrollTop=row.offsetTop-row.offsetHeight;
       await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
-      return row.cells[2].textContent;
+      return row.cells[3].textContent;
     });
     assert.ok(middle.endsWith('!A149'));
     assert.equal(await pane.evaluate(key=>window.childCounts.some(([address])=>address===key),middle),false);
@@ -124,7 +124,8 @@ export async function testLongFormula(pane,getView,kind,nativeAction) {
     document.querySelector('#rows tr[aria-current=true]').textContent.includes('!A197'));
   await view.keyboard.press('ArrowDown');
   await wait(()=>document.querySelector('#formula mark')?.textContent.endsWith('$A$198') &&
-    document.querySelector('#rows tr[aria-current=true] td:nth-child(2)').textContent==='Argument 199');
+    document.querySelector('#rows tr[aria-current=true] td:nth-child(2)').textContent===
+      (document.body.hasAttribute('data-mac-toolbar')?'Arg 199':'Argument 199'));
   assert.equal(await view.evaluate(()=>document.getElementById('formula').scrollTop>0),true);
   await wait(()=>document.querySelector('#rows tr[aria-current=true]').getAttribute('aria-expanded')==='false');
   assert.equal(await view.locator('#target-formula').evaluate(el=>el.scrollTop),0,

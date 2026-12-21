@@ -3,6 +3,7 @@ import type { Trace, CellRef, Mode } from './excel.js';
 
 export interface TreeRow {
   title:string; info?:string; value?:string; ref?:CellRef; location?:string;
+  alias?:string; operator?:string; summary?:boolean; numeric?:number;
   children?:TreeRow[]; part?:Part; occurrences?:Part[]; group?:ReferenceGroup;
 }
 interface Box {left:number;top:number;right:number;bottom:number}
@@ -68,21 +69,142 @@ function covers(area:Box,parts:Box[]) {
   return true;
 }
 // Excel may merge adjacent cells, split a multi-range selection or
-// spell A:A as A1:A1048576. Compare the actual union in both directions
+// spell A:A as A1:A1048576. Compare the two canonical decompositions
 // so a missing interior cell can never be mistaken for the same target.
 export function sameAreas(left:string,right:string) {
   const a=plain(left).split(',').sort(),b=plain(right).split(',').sort();
   if (a.join(',')===b.join(',')) return true;
-  if (a.length>24 || b.length>24) return false;
-  const rectangles=(list:string[])=>list.map(bounds).filter((box):box is Box=>!!box);
-  const one=rectangles(a),two=rectangles(b);
-  return one.length===a.length && two.length===b.length &&
-    one.every(part=>covers(part,two)) && two.every(part=>covers(part,one));
+  const one=disjointBlocks(a),two=disjointBlocks(b);
+  return !!one && !!two && one.length===two.length &&
+    one.every((box,i)=>box.left===two[i].left && box.top===two[i].top &&
+      box.right===two[i].right && box.bottom===two[i].bottom);
 }
 export const validArea=(address:string)=>!!bounds(address);
 
+const referenceWord=(text:string)=>text.replace(/^@\s*/,'').replace(/#?%+$/,'').replace(/#$/,'').trimEnd();
+
+// Look up only tokens that can be defined names. Never enumerate a user's
+// names or interpret quoted strings, table headers or external workbook paths.
+export function nameUses(formula:string) {
+  const names=new Map<string,{name:string;sheet?:string}>();
+  const visit=(part:Part)=>{
+    if (part.kind) {
+      // A local binding can shadow a workbook name anywhere in this call.
+      if (part.kind==='call' && /^(?:_xlfn\.)?(?:LET|LAMBDA)$/i.test(part.text)) return;
+      part.children?.forEach(visit);
+      return;
+    }
+    const word=referenceWord(part.text);
+    const bang=word.lastIndexOf('!'),name=word.slice(bang+1);
+    if (!/^[\p{L}_\\][\p{L}\p{M}\p{N}._\\]{0,254}$/u.test(name) ||
+        /^(?:TRUE|FALSE|R|C)$/i.test(name) || validArea(name)) return;
+    const prefix=word.slice(0,bang);
+    if (bang>=0 && (!/^(?:'(?:[^']|'')+'|[\p{L}\p{N}_.]+)$/u.test(prefix) || /[\[\]]/.test(prefix))) return;
+    const sheet=bang<0?undefined:prefix.replace(/^'|'$/g,'').replace(/''/g,"'");
+    names.set(word.toUpperCase(),{name,sheet});
+  };
+  if (formula) visit(expression(formula));
+  return names;
+}
+
 const label=(box:Box)=>cellName(box.left,box.top)+':'+cellName(box.right,box.bottom);
 const sheetOf=(row:TreeRow)=>row.location!.slice(0,row.location!.lastIndexOf('!'));
+
+// Excel can return the same cell in overlapping blocks, especially when
+// selected areas were inspected separately. Work on row boundaries, never
+// on all the cells in a column. Extend only identical adjacent spans so
+// non-rectangular selections never pick up holes.
+function disjointBlocks(addresses:string[]):Box[]|undefined {
+  const events=new Map<number,Box[]>();
+  for (const address of addresses) {
+    const box=bounds(address);
+    if (!box) return;
+    for (const y of [box.top,box.bottom+1]) {
+      const at=events.get(y);
+      if (at) at.push(box);
+      else events.set(y,[box]);
+    }
+  }
+  const rows=[...events.keys()].sort((a,b)=>a-b);
+  const active=new Set<Box>(),result:Box[]=[];
+  let previous=new Map<number,Box>();
+  // A striped cross-product can be much larger than Excel's answer. On
+  // such inputs keep Excel's areas intact and omit the distinct count.
+  let budget=500_000+16*addresses.length;
+  for (let i=0;i<rows.length-1;i++) {
+    const top=rows[i],bottom=rows[i+1]-1;
+    for (const box of events.get(top)!) {
+      if (box.top===top) active.add(box);
+      else active.delete(box);
+    }
+    budget-=active.size;
+    if (budget<0) return;
+    const spans=[...active].sort((a,b)=>a.left-b.left);
+    const current=new Map<number,Box>();
+    for (let j=0;j<spans.length;) {
+      const left=spans[j].left;
+      let right=spans[j++].right;
+      while (j<spans.length && spans[j].left<=right+1) right=Math.max(right,spans[j++].right);
+      const prior=previous.get(left);
+      if (prior && prior.right===right) {
+        prior.bottom=bottom;
+        current.set(left,prior);
+      } else {
+        if (result.length>=Math.max(10_000,4*addresses.length)) return;
+        const block={left,right,top,bottom};
+        result.push(block);
+        current.set(left,block);
+      }
+    }
+    previous=current;
+  }
+  return result;
+}
+
+const cellsLabel=(count:number)=>count.toLocaleString('en-US')+(count===1?' cell':' cells');
+
+// Keep the opening address unchanged for Back and Escape. Aggregate only
+// a multi-cell source. A single formula keeps its exact tokens and order.
+export function combineSelection(trace:Trace) {
+  if (trace.formula) return;
+  const sources=disjointBlocks(trace.address.split(','));
+  if (!sources || (sources.length===1 && size(sources[0])===1)) return;
+  const sheets=new Map<string,Trace['related']>();
+  for (const item of trace.related) {
+    const sheet=sheets.get(item.sheetId);
+    if (sheet) sheet.push(item);
+    else sheets.set(item.sheetId,[item]);
+  }
+  const related:Trace['related']=[];
+  let cells=0;
+  for (const [sheetId,items] of sheets) {
+    const blocks=disjointBlocks(items.map(item=>item.label));
+    if (!blocks) return;
+    const originals=new Map(items.map(item=>[plain(item.label),item]));
+    for (const box of blocks) {
+      const count=size(box);
+      cells+=count;
+      const address=cellName(box.left,box.top);
+      const full=count===1 ? address : label(box);
+      // A newly split cell gets its own value lazily from the pane. Never
+      // assign it another cell's display text or the top-left block value.
+      related.push(originals.get(full) || {sheetId,sheet:items[0].sheet,
+        address,label:full,value:''});
+    }
+  }
+  trace.value=cellsLabel(sources.reduce((n,box)=>n+size(box),0));
+  trace.related=related;
+  trace.total=related.length;
+  trace.selection={links:cells,sheets:sheets.size};
+}
+
+export function selectionSummary(trace:Trace,mode:Mode) {
+  if (!trace.selection) return '';
+  const {links,sheets}=trace.selection;
+  const kind=mode==='inputs'?'precedent':'dependent';
+  return (links ? links.toLocaleString('en-US') : 'No')+' direct '+kind+(links===1?'':'s')+
+    (sheets>1?' · '+sheets+' sheets':'');
+}
 
 function groupRange(row:TreeRow,box:Box) {
   row.group={kind:'range',sheet:sheetOf(row),box};
@@ -119,7 +241,7 @@ function splitRange(row:TreeRow,group:Extract<ReferenceGroup,{kind:'range'}>) {
 
 // referenceRows has already de-duplicated the coordinates. Only use a
 // rectangular label when the bounding box contains exactly those cells.
-function sheetHeading(members:TreeRow[]):TreeRow {
+function sheetHeading(members:TreeRow[],distinct:boolean):TreeRow {
   const sheet=sheetOf(members[0]);
   const box={left:Infinity,top:Infinity,right:0,bottom:0};
   let contiguous=true;
@@ -133,10 +255,11 @@ function sheetHeading(members:TreeRow[]):TreeRow {
   }
   const exact=contiguous && size(box)===members.length;
   return {title:exact?label(box):'Links',location:sheet,
-    value:members.length+(exact?' cells':' refs'),group:{kind:'sheet',sheet,members}};
+    value:distinct ? cellsLabel(members.reduce((n,m)=>n+size(bounds(m.ref!.address)!),0)) :
+      members.length+(exact?' cells':' refs'),group:{kind:'sheet',sheet,members}};
 }
 
-function byWorksheet(rows:TreeRow[]) {
+function byWorksheet(rows:TreeRow[],distinct:boolean) {
   if (rows.length<=groupAfter) return rows;
   const sheets=new Map<string,TreeRow[]>();
   for (const row of rows) {
@@ -144,10 +267,11 @@ function byWorksheet(rows:TreeRow[]) {
     if (!sheets.has(id)) sheets.set(id,[]);
     sheets.get(id)!.push(row);
   }
-  return [...sheets.values()].map(members=>members.length===1?members[0]:sheetHeading(members));
+  return [...sheets.values()].map(members=>members.length===1?members[0]:sheetHeading(members,distinct));
 }
 export function traceTree(trace: Trace, mode: Mode): TreeRow {
   const used = new Set<number>();
+  const named = new Map(trace.names?.map(item=>[item.key,item]));
   const areas = trace.related.map(r=>bounds(r.label));
   const coverage = new Map<number,Box[]>();
   // Index individual cells once. Looking through every Excel link for
@@ -181,21 +305,27 @@ export function traceTree(trace: Trace, mode: Mode): TreeRow {
     return {title:r.label, location:r.sheet+'!'+r.label, value:r.value || undefined,
       ref:{sheetId:r.sheetId,address:r.label}};
   }
-  function describe(part:Part):TreeRow {
+  function describe(part:Part,allowNames=true):TreeRow {
     const row:TreeRow = {title:part.text, info:part.role, part};
-    if (part.children) { row.children=part.children.map(describe); return row; }
+    if (part.children) {
+      const scoped=part.kind==='call' && /^(?:_xlfn\.)?(?:LET|LAMBDA)$/i.test(part.text);
+      row.children=part.children.map(child=>describe(child,allowNames && !scoped));
+      return row;
+    }
     // Prefix @, spill # and postfix % describe how Excel uses a reference.
     // Keep the original span, but match the underlying address only when
     // Excel itself reported the dependency. Never infer a link from text.
-    const word=part.text.replace(/^@\s*/,'').replace(/#?%+$/, '').replace(/#$/, '').trimEnd();
+    const word=referenceWord(part.text);
     const bang=word.lastIndexOf('!');
-    const sheet=bang < 0 ? trace.sheet : word.slice(0,bang).replace(/^'|'$/g,'').replace(/''/g,"'");
-    const source=word.slice(bang+1).split(':').map(piece=>piece.trim()).join(':');
+    const name=allowNames ? named.get(word.toUpperCase()) : undefined;
+    const sheet=name?.sheet ?? (bang < 0 ? trace.sheet : word.slice(0,bang).replace(/^'|'$/g,'').replace(/''/g,"'"));
+    const source=name?.address ?? word.slice(bang+1).split(':').map(piece=>piece.trim()).join(':');
     const addr=plain(source);
     const box=bounds(source);
     const i=box ? match(sheet,addr,box) : -1;
-    if (i>=0) {
+    if (i>=0 && (!name || trace.related[i].sheetId===name.sheetId)) {
       const r=trace.related[i];
+      if (name) row.alias=word.slice(bang+1);
       if (plain(r.label)===addr) used.add(i);
       else if (box) {
         const parts=coverage.get(i) || [];
@@ -203,12 +333,16 @@ export function traceTree(trace: Trace, mode: Mode): TreeRow {
         coverage.set(i,parts);
       }
       row.location=r.sheet+'!'+addr; row.ref={sheetId:r.sheetId,address:addr};
-      if (plain(r.label)===addr) row.value=r.value || undefined;
+      if (plain(r.label)===addr) {
+        row.value=r.value || undefined;
+        if (r.numeric!==undefined) row.numeric=r.numeric;
+      }
     } else if (/^(?:\d+(?:\.\d*)?(?:E[+-]?\d+)?|TRUE|FALSE|"(?:[^"]|"")*")$/i.test(part.text)) row.value=part.text;
     return row;
   }
   const root:TreeRow={title:trace.address, location:trace.sheet+'!'+trace.address, value:trace.value,
     ref:{sheetId:trace.sheetId,address:trace.address},children:[]};
+  if (trace.selection) root.info='Source';
   if (mode==='inputs' && trace.formula) root.children!.push(describe(expression(trace.formula)));
   areas.forEach((area,i)=>{
     if (used.has(i)) return;
@@ -241,12 +375,85 @@ export function referenceRows(tree: TreeRow): TreeRow[] {
   return rows;
 }
 
+// Make the source cell the outer expression. The parser's slash nodes
+// and a pair of parentheses around a sum aren't extra steps to navigate.
+// Keep the original nodes for every real operand so drill, Back, highlights
+// and repeated occurrences continue to refer to the same Excel objects.
+function outlineElements(formula:string,rows:TreeRow[]) {
+  const top=rows[0];
+  if (!top?.part) return rows;
+  function visit(row:TreeRow):string {
+    const part=row.part!;
+    if (!row.children?.length) {
+      if (row.ref) return row.alias || part.text.slice(part.text.lastIndexOf('!')+1);
+      return part.text;
+    }
+    let node=row;
+    if (part.kind==='group') {
+      // One disclosure for the expression in parentheses, even if the
+      // user typed redundant pairs. Its mark includes the parentheses.
+      while (node.part?.kind==='group' && node.children?.[0].children?.length) node=node.children[0];
+    }
+    const children=row.children=node.children!;
+    const kind=node.part!.kind;
+    const labels=children.map((child,i)=>{
+      const label=visit(child);
+      if (!i || kind!=='binary') return label;
+      const operator=formula.slice(children[i-1].part!.end,child.part!.start).trim();
+      child.operator=operator;
+      if (child.info===operator) child.info=undefined;
+      return operator+' '+label;
+    });
+    row.summary=true;
+    const symbol=node.part!.text;
+    const names:Record<string,string>={'+':'Sum','-':'Difference','*':'Product','/':'Division','^':'Power','&':'Join'};
+    const role=kind==='call'?'Function':kind==='unary'?'Sign':names[symbol] || 'Group';
+    row.info ||= role;
+    const body=kind==='call' ? symbol+'('+labels.join(', ')+')' :
+      kind==='unary' ? symbol+labels[0] : labels.join(' ');
+    row.title=part.kind==='group'?'('+body+')':body;
+    return row.title.length>56 ? (kind==='call'?symbol+'(…)':'(…)') : row.title;
+  }
+  visit(top);
+  return top.part.kind==='binary' && top.children?.length ? [...top.children,...rows.slice(1)] : rows;
+}
+
+// Display only unambiguous integer arithmetic on numeric cells and literals. Never
+// parse localized display strings or execute arbitrary formulas. An unknown
+// input, range, transform or function leaves the intermediate value blank.
+export function subtotal(row:TreeRow):number|undefined {
+  if (!row.summary) {
+    // Read literal digits only from the formula, never from the formatted
+    // display value. Excel retains up to 15 significant decimal digits.
+    if (!row.ref && /^\d{1,15}$/.test(row.part?.text || '')) return Number(row.part!.text);
+    if (row.group || !row.ref || /[%#]$/.test(row.part?.text || '') || !Number.isSafeInteger(row.numeric)) return;
+    return row.numeric;
+  }
+  if (!row.children || row.children.length<2 || row.part?.kind==='call') return;
+  let value=subtotal(row.children[0]);
+  if (value===undefined) return;
+  for (const child of row.children.slice(1)) {
+    const v=subtotal(child);
+    if (v===undefined) return;
+    switch (child.operator) {
+      case '+': value+=v;break;
+      case '-': value-=v;break;
+      case '*': value*=v;break;
+      case '/': if (!v) return;value/=v;break;
+      default: return;
+    }
+    if (!Number.isSafeInteger(value)) return;
+  }
+  return value;
+}
+
 export interface Branch {
   root:TreeRow;
   trace:Trace;
   references:TreeRow[];
   items:TreeRow[];
   components:TreeRow[];
+  structured:boolean;
 }
 
 export interface VisibleRow {
@@ -282,10 +489,11 @@ export class TraceOutline {
     const prev=this.loaded(this.root)!.trace;
     return prev.sheetId===current.sheetId && prev.sheet===current.sheet && prev.address===current.address &&
       prev.spill===current.spill && prev.formula===current.formula && prev.value===current.value &&
+      JSON.stringify(prev.names)===JSON.stringify(current.names) &&
       prev.related.length===current.related.length && prev.related.every((item,i)=>{
         const now=current.related[i];
         return item.sheetId===now.sheetId && item.sheet===now.sheet && item.label===now.label &&
-          item.address===now.address && item.value===now.value;
+          item.address===now.address && item.value===now.value && item.numeric===now.numeric;
       });
   }
 
@@ -297,8 +505,14 @@ export class TraceOutline {
     const parsed=traceTree(trace,this.mode);
     const root=row || parsed;
     const references=referenceRows(parsed);
-    const items=byWorksheet(references);
-    const branch={root,trace,references,items,components:parsed.children || []};
+    const items=byWorksheet(references,!!trace.selection);
+    const components=outlineElements(trace.formula,parsed.children || []);
+    // A direct list is already an outline for simple formulas. Keep large
+    // sheet groups compact unless the user explicitly requests every term.
+    const structured=references.length<=groupAfter && (components.some(row=>
+      row.part?.kind==='group' || (row.summary && (components.length>1 || row.children?.some(child=>child.summary)))) ||
+      references.some(row=>row.alias));
+    const branch={root,trace,references,items,components,structured};
     // The formula view retains every occurrence of a repeated range.
     this.loadedRows++;
     const prepare=(member:TreeRow)=>{
@@ -441,7 +655,8 @@ export class TraceOutline {
       const parentEntry=ancestors[depth-1]?.entry;
       const owner=parentEntry?.branch ?? this.loaded(this.root)!;
       const parent=parentEntry?.row;
-      const key=row.ref && JSON.stringify([row.ref.sheetId,plain(row.ref.address)]);
+      const key=!row.group && row.ref ? JSON.stringify([row.ref.sheetId,plain(row.ref.address)]) : undefined;
+      // A group is a container. Only a repeated individual cell closes a cycle.
       const circular=!!key && path.has(key);
       const loaded=this.loaded(row);
       const children=this.children(row,components);

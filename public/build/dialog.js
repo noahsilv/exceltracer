@@ -9,7 +9,6 @@ const native = location.protocol === 'about:' ? panelHost.webkit?.messageHandler
 // A packaged Mac panel supplies its own AppKit toolbar. Keep the portable
 // Office dialog and older native clients usable with the ordinary controls.
 const macToolbar = !!native && document.body.hasAttribute('data-mac-toolbar');
-const cellOrder = macToolbar ? [0, 1, 3, 2] : [0, 1, 2, 3];
 let latest;
 let ready = false, closing = false, previousActive = -1;
 function send(action, index, repeat = false, last) {
@@ -41,7 +40,9 @@ function rowAt(index) {
     if (macToolbar) {
         const label = document.createElement('span');
         label.className = 'reference';
-        label.append(twist, document.createElement('span'));
+        const operator = document.createElement('span');
+        operator.className = 'operator';
+        label.append(twist, operator, document.createElement('span'));
         first.append(label);
     }
     else
@@ -124,23 +125,34 @@ function draw(model) {
         tr.setAttribute('aria-level', String(row.level));
         tr.setAttribute('aria-selected', String(row.active));
         tr.setAttribute('aria-current', String(row.active));
-        if (row.expanded !== null)
+        if (row.expanded !== null) {
             tr.setAttribute('aria-expanded', row.expanded);
-        else
+            tr.setAttribute('aria-keyshortcuts', 'ArrowLeft ArrowRight Space');
+        }
+        else {
             tr.removeAttribute('aria-expanded');
+            tr.removeAttribute('aria-keyshortcuts');
+        }
         tr.tabIndex = row.active ? 0 : -1;
         if (row.active)
             active = i;
         const first = tr.cells[0];
-        first.style.setProperty('--indent', (6 + Math.min(10, row.level - 1) * 13) + 'px');
+        if (macToolbar)
+            first.style.setProperty('--depth', String(Math.min(10, row.level - 1)));
+        else
+            first.style.setProperty('--indent', (6 + Math.min(10, row.level - 1) * 13) + 'px');
         const label = macToolbar ? first.firstElementChild : first;
         label.firstChild.textContent = row.arrow;
+        if (macToolbar) {
+            label.children[1].textContent = row.operator || '';
+            label.firstChild.title = row.expanded === null ? '' : row.expanded === 'true' ? 'Collapse (Left)' : 'Expand (Right)';
+        }
         label.lastChild.textContent = row.cells[0];
         for (let j = 0; j < 4; j++) {
-            const field = row.cells[cellOrder[j]];
+            const field = row.cells[j];
             const cell = tr.cells[j];
             if (j > 0 && cell.textContent !== field) {
-                if (macToolbar && j === 2)
+                if (macToolbar && j === 3)
                     writeLocation(cell, field);
                 else
                     cell.textContent = field;
@@ -148,6 +160,15 @@ function draw(model) {
             cell.title = field;
         }
     });
+    if (macToolbar) {
+        const table = body.closest('table');
+        // All peers share the same indentation, even when one label is long.
+        table.style.setProperty('--levels', String(Math.min(10, Math.max(1, ...rows.map(row => row.level - 1)))));
+        table.classList.toggle('operators', rows.some(row => !!row.operator));
+        table.classList.toggle('wide-address', rows.some(row => /^\$?[A-Z]{1,3}\$?\d{4,7}$/i.test(row.cells[0])));
+        if (!previous)
+            restoreWidths?.(model.widths);
+    }
     element('scroll').dataset.direction = model.mode;
     element('scroll').dataset.tree = String(model.tree);
     const step = element('step');
@@ -309,6 +330,191 @@ if (typeof ResizeObserver !== 'undefined') {
     sizing.observe(element('formula'));
     sizing.observe(element('scroll'));
 }
+// The Mac WebView is ephemeral. Keep widths relative to the available table
+// width and send only four integers to the workbook runtime on completion.
+let restoreWidths;
+function installColumnDividers() {
+    const headers = Array.from(document.querySelectorAll('thead th'));
+    const min = [78, 56, 60, 86];
+    const table = body.closest('table');
+    // AppKit focuses the first tab stop as soon as the WebView becomes
+    // key, sometimes before the initial Excel model arrives. Give that
+    // focus to the grid, then hand it to the active row exactly once.
+    // Later focus changes (including a click in Excel) are left alone.
+    table.tabIndex = 0;
+    table.addEventListener('focus', () => {
+        body.querySelector('tr[aria-current=true]')?.focus({ preventScroll: true });
+    }, { once: true });
+    body.addEventListener('focusin', () => table.removeAttribute('tabindex'), { once: true });
+    const grips = [];
+    const measure = () => headers.map(cell => cell.getBoundingClientRect().width);
+    let saved;
+    let dragging = false;
+    function paint(widths) {
+        const total = widths.reduce((a, b) => a + b, 0);
+        if (!total)
+            return;
+        headers.forEach((header, i) => {
+            header.style.width = 100 * widths[i] / total + '%';
+            const grip = grips[i];
+            if (!grip)
+                return;
+            grip.setAttribute('aria-valuenow', String(Math.round(widths[i])));
+            grip.setAttribute('aria-valuemax', String(Math.floor(total - min.reduce((a, b) => a + b) + min[i])));
+            grip.setAttribute('aria-valuetext', Math.round(widths[i]) + ' points');
+        });
+    }
+    // Borrow spare width from the nearest column first. Even an oversized
+    // name or an aggressive drag cannot push a neighbor off the panel.
+    function widen(widths, column, amount, neighbors) {
+        for (const index of neighbors) {
+            const give = Math.min(amount, Math.max(0, widths[index] - min[index]));
+            widths[index] -= give;
+            widths[column] += give;
+            amount -= give;
+            if (amount <= 0)
+                break;
+        }
+        paint(widths);
+    }
+    const adjust = (i, by) => {
+        const widths = measure();
+        const neighbors = [0, 1, 2, 3].filter(j => j !== i).sort((a, b) => Math.abs(a - i) - Math.abs(b - i) || b - a);
+        if (by >= 0)
+            widen(widths, i, by, neighbors);
+        else
+            widen(widths, neighbors[0], -by, [i]);
+    };
+    function layout() {
+        if (dragging)
+            return;
+        const width = table.getBoundingClientRect().width;
+        if (!width)
+            return;
+        if (!saved) {
+            headers.forEach(header => header.style.removeProperty('width'));
+            paint(measure());
+            return;
+        }
+        const total = saved.reduce((a, b) => a + b, 0);
+        const sizes = saved.map(w => width * w / total);
+        // A saved layout can outlive a wider window.
+        for (let i = 0; i < 4; i++)
+            if (sizes[i] < min[i]) {
+                const deficit = min[i] - sizes[i];
+                const room = sizes.reduce((n, s, j) => n + Math.max(0, s - min[j]), 0);
+                if (room < deficit)
+                    return;
+                sizes.forEach((s, j) => { sizes[j] -= Math.max(0, s - min[j]) * deficit / room; });
+                sizes[i] = min[i];
+            }
+        paint(sizes);
+    }
+    function save(reset = false) {
+        const width = table.getBoundingClientRect().width;
+        saved = reset ? undefined : measure().map(w => Math.max(1, Math.round(10000 * w / width)));
+        if (reset)
+            layout();
+        if (ready && !closing)
+            native?.postMessage(JSON.stringify({ action: 'columns', widths: saved || [] }));
+    }
+    const canvas = document.createElement('canvas').getContext('2d');
+    function fit(i) {
+        if (!canvas)
+            return;
+        let desired = min[i];
+        for (const row of Array.from(table.rows)) {
+            const cell = row.cells[i];
+            const text = cell.querySelector('.reference > :last-child') || cell;
+            const style = getComputedStyle(text);
+            canvas.font = style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily;
+            const left = text === cell ? parseFloat(getComputedStyle(cell).paddingLeft) :
+                text.getBoundingClientRect().left - cell.getBoundingClientRect().left;
+            const size = canvas.measureText(text.textContent || '').width;
+            desired = Math.max(desired, size + left + parseFloat(getComputedStyle(cell).paddingRight) + 4);
+        }
+        adjust(i, Math.ceil(desired) - measure()[i]);
+        save();
+    }
+    headers.forEach((header, i) => {
+        const name = header.textContent;
+        const tip = 'Drag a divider to resize. Double-click to fit ' + name + '. Option-double-click to reset all widths.';
+        header.title = tip;
+        header.ondblclick = e => { e.preventDefault(); if (e.altKey)
+            save(true);
+        else
+            fit(i); };
+        const grip = document.createElement('span');
+        grips.push(grip);
+        grip.className = 'divider';
+        grip.tabIndex = 0;
+        grip.setAttribute('role', 'separator');
+        grip.setAttribute('aria-orientation', 'vertical');
+        grip.setAttribute('aria-label', 'Resize ' + name);
+        grip.setAttribute('aria-valuemin', String(min[i]));
+        grip.setAttribute('aria-keyshortcuts', 'ArrowLeft ArrowRight Enter Home');
+        grip.title = tip + ' Arrow keys resize, Return fits, Home resets.';
+        header.append(grip);
+        grip.onkeydown = e => {
+            if (e.altKey || e.metaKey || e.ctrlKey)
+                return;
+            if (e.key === 'Enter')
+                fit(i);
+            else if (e.key === 'Home')
+                save(true);
+            else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                adjust(i, (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 20 : 6));
+                save();
+            }
+            else
+                return;
+            e.stopPropagation();
+            e.preventDefault();
+        };
+        grip.onpointerdown = e => {
+            if (e.button !== 0 || !e.isPrimary || dragging)
+                return;
+            e.preventDefault();
+            grip.setPointerCapture(e.pointerId);
+            const start = measure();
+            const x = e.clientX;
+            dragging = true;
+            grip.classList.add('dragging');
+            let changed = false;
+            grip.onpointermove = move => {
+                const delta = move.clientX - x;
+                if (!changed && Math.abs(delta) < 2)
+                    return;
+                changed = true;
+                if (i === 3) {
+                    // The outer handle changes Location at the expense of Value.
+                    if (delta > 0)
+                        widen(start.slice(), 3, delta, [2, 1, 0]);
+                    else
+                        widen(start.slice(), 2, -delta, [3]);
+                }
+                else if (delta >= 0)
+                    widen(start.slice(), i, delta, [1, 2, 3].filter(j => j > i));
+                else
+                    widen(start.slice(), i + 1, -delta, [2, 1, 0].filter(j => j <= i));
+            };
+            const end = (commit) => {
+                grip.onpointermove = grip.onpointerup = grip.onpointercancel = grip.onlostpointercapture = null;
+                grip.classList.remove('dragging');
+                dragging = false;
+                if (!commit)
+                    paint(start);
+                else if (changed)
+                    save();
+            };
+            grip.onpointerup = () => end(true);
+            grip.onpointercancel = grip.onlostpointercapture = () => end(false);
+        };
+    });
+    restoreWidths = widths => { saved = widths; layout(); };
+    if (typeof ResizeObserver !== 'undefined')
+        new ResizeObserver(layout).observe(element('scroll'));
+}
 const more = button('more');
 const tools = (open) => more.setAttribute('aria-expanded', String(open));
 more.onclick = () => tools(more.getAttribute('aria-expanded') !== 'true');
@@ -329,10 +535,10 @@ for (const id of ['inputs', 'dependents', 'back', 'list', 'highlight', 'tint', '
 button('pop-out').onclick = () => body.querySelector('tr[aria-current=true]')?.focus({ preventScroll: true });
 button('close').onclick = () => send('escape');
 if (macToolbar) {
-    const headers = document.querySelector('thead tr');
-    headers.cells[0].textContent = 'Reference';
-    headers.append(headers.cells[2]);
-    document.querySelector('.summary').append(button('list'));
+    installColumnDividers();
+    const summary = document.querySelector('.summary');
+    summary.append(button('list'));
+    element('scroll').after(summary);
     const footer = document.querySelector('footer');
     footer.prepend(element('target-formula'));
     button('prev-page').title = 'Previous page';
@@ -356,6 +562,18 @@ function key(e) {
     if (e.metaKey || e.altKey || e.isComposing)
         return;
     const name = e.key.toLowerCase();
+    if (e.target instanceof Element && e.target.closest('.divider') &&
+        ['arrowright', 'arrowleft', 'home', 'enter'].includes(name))
+        return;
+    if (name === ' ' && e.type === 'keydown' && !e.ctrlKey && !e.shiftKey) {
+        const row = e.target instanceof Element && e.target.closest('tr[aria-current=true][aria-expanded]');
+        if (row instanceof HTMLTableRowElement) {
+            e.preventDefault();
+            if (!e.repeat)
+                send('toggle', row.sectionRowIndex);
+        }
+        return;
+    }
     let action = '';
     if (name === 'escape' || e.code === 'Escape' || e.keyCode === 27)
         action = 'escape';

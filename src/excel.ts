@@ -1,14 +1,17 @@
 import { spillBounds } from './preview.js';
-import { sameAreas } from './rows.js';
+import { combineSelection, nameUses, sameAreas, validArea } from './rows.js';
 
 export type Mode = 'inputs' | 'dependents';
 // A spill preview selects the entire footprint. Drilling, Enter and Escape
 // still use the individual cell whose formula or value was requested.
 export interface CellRef { sheetId: string; address: string; previewAddress?:string }
-interface Related extends CellRef { sheet: string; label: string; value: string }
+interface Related extends CellRef { sheet:string; label:string; value:string; numeric?:number }
+interface ResolvedName extends CellRef { key:string; sheet:string }
 export interface Trace extends CellRef {
   sheet: string; formula: string; value: string; related: Related[]; total: number;
   spill?: boolean;
+  names?: ResolvedName[];
+  selection?: {links:number; sheets:number};
 }
 
 // The manifest allows ExcelApi 1.13. RangeAreas.select arrived in 1.18.
@@ -84,6 +87,43 @@ export async function hasTraceChildren(mode:Mode,ref:CellRef,components:boolean)
   }
 }
 
+// Query only names used by the formula, in batches. Worksheet scope wins,
+// including a local constant shadowing a workbook-level range. An inaccessible
+// name must never prevent Excel's direct reference list from opening.
+async function resolveNames(ctx:Excel.RequestContext,owner:Excel.Worksheet,formula:string,
+                            sync:()=>Promise<void>):Promise<ResolvedName[]> {
+  const result:ResolvedName[]=[];
+  const uses=[...nameUses(formula)];
+  if (!uses.length || !ctx.workbook.names || !owner.names) return result;
+  for (let i=0;i<uses.length;i+=64) {
+    const requests=uses.slice(i,i+64).map(([key,{name,sheet}])=>{
+      const scope=sheet ? ctx.workbook.worksheets.getItem(sheet) : owner;
+      const local=scope.names.getItemOrNullObject(name);
+      const global=sheet ? undefined : ctx.workbook.names.getItemOrNullObject(name);
+      local.load('type');
+      global?.load('type');
+      return {key,local,global};
+    });
+    await sync();
+    const targets:{key:string;range:Excel.Range}[]=[];
+    for (const {key,local,global} of requests) {
+      const item=local.isNullObject ? global : local;
+      if (!item || item.isNullObject || item.type!=='Range') continue;
+      const range=item.getRangeOrNullObject();
+      range.load('address,worksheet/id,worksheet/name');
+      targets.push({key,range});
+    }
+    if (!targets.length) continue;
+    await sync();
+    for (const {key,range} of targets) {
+      if (range.isNullObject) continue;
+      const address=localAddress(range);
+      if (validArea(address)) result.push({key,address,sheet:range.worksheet.name,sheetId:range.worksheet.id});
+    }
+  }
+  return result;
+}
+
 export async function inspect(mode: Mode, target?: CellRef, selectTarget = true, cancelled = () => false): Promise<Trace> {
   return Excel.run(async context => {
     // A large disjoint selection requires a separate query per area. Escape
@@ -125,7 +165,7 @@ export async function inspect(mode: Mode, target?: CellRef, selectTarget = true,
         const links = mode === 'inputs' ? source.getDirectPrecedents() : source.getDirectDependents();
         links.ranges.load('items/address,items/rowCount,items/columnCount,items/worksheet/id,items/worksheet/name');
         await sync();
-        for (const area of links.ranges.items) unique.set(area.address, area);
+        for (const area of links.ranges.items) unique.set(JSON.stringify([area.worksheet.id,area.address]), area);
       } catch (error) {
         if (!isMissingRelationship(error)) throw error;
       }
@@ -137,7 +177,7 @@ export async function inspect(mode: Mode, target?: CellRef, selectTarget = true,
     const visible = areas.slice(0, 100);
     const previews = visible.map(area => {
       const firstCell = area.getCell(0, 0);
-      firstCell.load('address,text');
+      firstCell.load('address,text,values');
       return firstCell;
     });
     if (previews.length) await sync();
@@ -151,9 +191,19 @@ export async function inspect(mode: Mode, target?: CellRef, selectTarget = true,
       const value = preview?.text[0][0] || '';
       return {
         sheetId:area.worksheet.id, sheet:area.worksheet.name, address, label,
-        value:preview && isBlock ? 'First cell '+address+' · '+value : value
+        value:preview && isBlock ? 'First cell '+address+' · '+value : value,
+        ...(!isBlock && typeof preview?.values?.[0][0]==='number' ? {numeric:preview.values[0][0]} : {})
       };
     });
+    if (!single) combineSelection(trace);
+    if (mode==='inputs' && trace.formula && trace.related.length) {
+      try {
+        const names=await resolveNames(context,selection.worksheet,trace.formula,sync);
+        if (names.length) trace.names=names;
+      } catch {
+        check(); // An optional lookup must not swallow an Escape request.
+      }
+    }
     if (target && selectTarget) {
       selection.worksheet.activate();
       if (sources.length > 1 && canSelectAreas()) selection.select();
@@ -167,7 +217,7 @@ export async function inspect(mode: Mode, target?: CellRef, selectTarget = true,
 // Excel often merges two adjacent inputs (e.g. B2+B3) into one returned
 // area. Fetch only the single cells identified by the formula parser, in a
 // single batch. Do not load an entire range just to populate a visible row.
-export async function loadReferenceValues(rows:{ref?:CellRef;value?:string}[]) {
+export async function loadReferenceValues(rows:{ref?:CellRef;value?:string;numeric?:number}[]) {
   const missing=rows.slice(0,100).filter(row=>row.value===undefined && row.ref &&
     /^\$?[A-Z]+\$?\d+$/i.test(row.ref.address));
   if (!missing.length) return;
@@ -176,11 +226,14 @@ export async function loadReferenceValues(rows:{ref?:CellRef;value?:string}[]) {
       const cells=missing.map(row=>{
         const {sheetId,address}=row.ref!;
         const cell=ctx.workbook.worksheets.getItem(sheetId).getRange(address);
-        cell.load('text');
+        cell.load('text,values');
         return cell;
       });
       await ctx.sync();
-      cells.forEach((cell,i)=>{missing[i].value=cell.text[0][0];});
+      cells.forEach((cell,i)=>{
+        missing[i].value=cell.text[0][0];
+        if (typeof cell.values?.[0][0]==='number') missing[i].numeric=cell.values[0][0];
+      });
     });
   } catch {
     // Selection still retries the value and reports any per-cell access error.

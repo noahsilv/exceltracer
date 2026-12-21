@@ -2,7 +2,21 @@ import type {WindowModel,WindowAction} from './floating.js';
 
 // The packaged panel accepts a bounded view of the trace and returns keyboard
 // and row actions. It never receives a workbook handle, address bar or cookies.
+const columnKey='formulaTrace.columnWidths';
+function validWidths(values:unknown):values is number[] {
+  return Array.isArray(values) && values.length===4 &&
+    values.every(value=>Number.isInteger(value) && value>=1 && value<=10000);
+}
+function readWidths() {
+  try {
+    const values=JSON.parse(localStorage.getItem(columnKey) || 'null');
+    if (validWidths(values)) return values;
+  } catch { /* The defaults also work without storage. */ }
+  return undefined;
+}
+
 export class MacPanel {
+  private widths=readWidths();
   static get supported() {
     return location.protocol==='https:' && location.hostname==='localhost' &&
       !!Office.PlatformType && Office.context.platform===Office.PlatformType.Mac;
@@ -47,7 +61,16 @@ export class MacPanel {
         if (!Array.isArray(actions) || actions.length>16) throw Error('Invalid response');
         for (const item of actions) {
           if (!this.alive) return;
-          if (item && typeof item.action==='string') this.action(item);
+          if (item?.action==='columns') {
+            // These are relative widths only. The WebView and the host do
+            // not persist any cell, address or formula to remember layout.
+            if (!Array.isArray(item.widths) || (item.widths.length && !validWidths(item.widths))) continue;
+            this.widths=item.widths.length ? item.widths : undefined;
+            try {
+              if (this.widths) localStorage.setItem(columnKey,JSON.stringify(this.widths));
+              else localStorage.removeItem(columnKey);
+            } catch { /* Keep the widths in the current window. */ }
+          } else if (item && typeof item.action==='string') this.action(item);
         }
       }
     } catch { this.fail(); }
@@ -60,7 +83,7 @@ export class MacPanel {
   }
   send(model:WindowModel) {
     if (!this.alive) return false;
-    this.next=model;
+    this.next={...model,widths:this.widths};
     if (!this.sending) void this.drain();
     return true;
   }
