@@ -4,7 +4,19 @@ The synthetic workbook was tested in Microsoft Excel for Mac 16.115.3. After cho
 
 ## Evidence and release checks
 
-### 1.0.5 multi-cell preview
+### 1.0.5 Mac release
+
+Apple accepted the signed installer built from `43e2517`. The stapled ticket validated and Gatekeeper accepted the installer and extracted app as Notarized Developer ID. The installer permits only `CurrentUserHomeDirectory` and runs no installation scripts.
+
+All 143 unit tests and 63 stress tests passed. The signed helper served 2,200 verified HTTPS reads over 20 isolated restarts. The open file descriptor count stayed at 15. Native checks covered both CPU architectures, window placement, toolbar controls and Escape handling. WebKit used a simulated Office host to exercise the extracted add-in, including the floating outline and multi-cell tracing.
+
+The installed app matched the extracted payload and reused its saved localhost identity without a prompt. macOS verified the TLS connection. Both loopback addresses served the 1.0.5 pane with the saved certificate.
+
+In Excel for Mac 16.118, two disposable copies of the bundled sample opened at Summary!B2. **Control+Q** followed by Down reached Cash Flow!B4 and Debt!B4. **Control+Shift+Q** reached Cash Flow!B7 and Debt!B7. Escape returned to B2 in both copies. Both closed without saving.
+
+**Accessibility observation.** During the dependent trace the collapsed direction picker exposed “Precedents” as its macOS accessibility value. The trace identified both rows as dependents and Excel selected the expected cells. The visible picker label was not independently verified.
+
+### 1.0.5 multi-cell tracing
 
 The synthetic Office host starts at `Start!B2,C8,B3`. Its two formulas use overlapping ranges on Report and share `Other!B2`. The two directions each have seven unique links on two sheets. The browser regression checks the footer, cell counts, expansion, movement, worksheet highlight and return to the original disjoint selection. `tests/properties.test.mjs` also compares random rectangles with a set of individual addresses. Set `FT_PROPERTY_RUNS=50000` for an extended run.
 
